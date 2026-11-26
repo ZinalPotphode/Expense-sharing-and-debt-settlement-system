@@ -1,0 +1,14 @@
+# Runtime dependencies, verified with Python 3.12.4.
+fastapi==0.165.0
+# Pin FastAPI's ASGI layer for the requested httpx TestClient backend.
+starlette==1.10.0
+uvicorn==0.54.0
+pydantic==2.14.4
+SQLAlchemy==2.0.58
+email-validator==2.4.0
+
+# Tests and code quality.
+pytest==9.2.0
+httpx==0.29.0
+ruff==0.17.6
+mypy==1.20.2
