@@ -6,9 +6,10 @@ uvicorn==0.54.0
 pydantic==2.14.4
 SQLAlchemy==2.0.58
 email-validator==2.4.0
+streamlit==1.67.0
+httpx==0.29.0
 
 # Tests and code quality.
 pytest==9.2.0
-httpx==0.29.0
 ruff==0.17.6
 mypy==1.20.2

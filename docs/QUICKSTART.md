@@ -1,9 +1,9 @@
 # Quickstart
 
-Python 3.11 or newer, verified with Python 3.12.4. Run commands from the project root.
-The backend includes all 15 MVP endpoints and a repeatable four-person demo.
+Needs Python 3.11 or newer. Run all PowerShell commands from the project root folder.
+For design choices and algorithms, read [PROGRESS.md](PROGRESS.md).
 
-## Setup (PowerShell)
+## 1. Setup (PowerShell)
 
 ```powershell
 python -m venv .venv
@@ -13,73 +13,82 @@ python -m app.database
 python seed.py
 ```
 
-Default database: `sqlite:///./expense_app.db`, relative to the current working directory.
-Optional override: `$env:DATABASE_URL = "sqlite:///./demo.db"` before running a command.
-Remove the override with `Remove-Item Env:DATABASE_URL`.
-If activation is unavailable, replace `python` with `.\.venv\Scripts\python.exe` in each command.
+If PowerShell blocks `Activate.ps1`, use `.\.venv\Scripts\python.exe` instead of `python` in every command.
 
-## Reset the demo
+## 2. Run the Backend and UI
 
-Stop Uvicorn first. This deletes all application data in the configured database.
+Terminal 1, start FastAPI:
 
 ```powershell
-python -m app.database --reset
-python seed.py
-```
-
-Initialization creates missing tables and preserves existing data. `create_all()` does not migrate
-existing tables; use reset during local schema development.
-
-## Tests and checks
-
-```powershell
-python -m pytest
-python -m pytest tests/test_seed.py -q
-python -m ruff check .
-python -m ruff format --check .
-python -m mypy
-python -m pip check
-```
-
-Tests use temporary SQLite files and do not open or reset `expense_app.db`.
-Ruff targets Python 3.11. Mypy uses strict mode for `app/`, `tests/`, and `seed.py`.
-Pytest filters only Starlette's deprecation of the requested `httpx` test backend; other warnings fail.
-
-## Money and splits
-
-Send fractional money and percentages as quoted JSON strings, for example `"100.5"` and `"33.33"`.
-Whole integers are also accepted. Money allows one decimal place; `"10.00"` is rejected.
-Expense totals must be positive. Exact shares may be zero. Percentages range from 0 to 100 and must
-sum to 100; their precision is independent of money precision. Money is serialized as strings such
-as `"10.0"`. The maximum amount is `"922337203685477580.7"`, based on SQLite integer storage.
-
-`to_units("100.5")` returns `1005`; `format_units(-1005)` returns `"-100.5"`.
-
-Change `SCALE` only in `app/domain/money.py` to support two decimal places with `SCALE = 100`.
-Existing stored amounts require rescaling or a local reset when the scale changes.
-
-## Debt simplification
-
-Negative balances mean the user owes money; positive balances mean the user is owed money.
-The deterministic planner uses exact pairs and two heaps in O(N log N) time and O(N) space.
-Unsettled groups need at most K - 1 transfers for K nonzero balances; settled groups return an empty
-plan. Global minimum count is not guaranteed.
-Plans do not record payments; use `POST /groups/{group_id}/settlements` for actual payments.
-`BalanceService.reconcile(group_id)` independently checks the ledger against materialized balances.
-
-## API demo
-
-```powershell
+.\.venv\Scripts\Activate.ps1
 python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-Open Swagger UI: <http://127.0.0.1:8000/docs>.
-Startup creates missing tables through the application lifespan. It preserves existing data.
-Uvicorn uses one process by default; no extra workers are needed for the demo.
+Open Swagger UI at `http://127.0.0.1:8000/docs`.
+Starting the server creates missing tables automatically without wiping saved data.
 
-Create users with `POST /users`, then create a group with `name`, `currency`, and `member_ids`.
-Use the returned user IDs in expense payloads. For example, if users 1 and 2 belong to the group,
-send this to `POST /groups/{group_id}/expenses` with `Idempotency-Key: demo-lunch`:
+Streamlit builds a browser UI from Python code. All four tabs are ready: Group Dashboard, Expenses, Settlements, and Users and Groups.
+
+Terminal 2, start Streamlit from the same project folder:
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+# Optional. This is already the default backend URL.
+$env:API_BASE_URL = "http://127.0.0.1:8000"
+streamlit run ui/app.py
+```
+
+Open the UI at `http://127.0.0.1:8501`. The backend stays on port `8000`.
+If activation is blocked, use `.\.venv\Scripts\python.exe -m streamlit run ui/app.py`.
+The client uses an explicit URL first, then `API_BASE_URL`, then `http://127.0.0.1:8000`.
+
+## 3. Live Demo Guide
+
+### Seeded Data (`Goa Trip Demo`, INR)
+
+`python seed.py` adds 4 users (Asha, Kabir, Meera, Ravi), 3 expenses (EQUAL taxi `1200.5`, EXACT stay `4800.0`, PERCENTAGE dinner `3000.5`), and 1 partial payment (Ravi paid Kabir `500.0`). Check the terminal output for the exact user and group IDs.
+
+Starting balances:
+
+| User | Balance (INR) |
+|---|---:|
+| Asha | -899.8 |
+| Kabir | 2499.8 |
+| Meera | 600.3 |
+| Ravi | -2200.3 |
+
+Suggested payments from `GET /groups/{group_id}/simplify`:
+1. Ravi pays Kabir `2200.3`
+2. Asha pays Meera `600.3`
+3. Asha pays Kabir `299.5`
+
+Demo order in Swagger:
+1. Run `GET /groups/{group_id}`, `/expenses`, `/balances`, and `/simplify`.
+2. Add an expense with an `Idempotency-Key` header, send the same request again (returns the saved answer without double-charging), then void it using `POST /groups/{group_id}/expenses/{expense_id}/void`.
+3. Record all 3 suggested payments via `POST /groups/{group_id}/settlements` using a different `Idempotency-Key` for each payment.
+4. Check `/balances` (all `"0.0"`) and `/simplify` (returns `[]`).
+
+### Streamlit Demo
+
+1. Check the sidebar connection and select the group ID printed by `python seed.py` (default `1`). Quick Refresh discovers groups and reloads balances, history, and the settlement plan.
+2. Open Group Dashboard to review member balances. Prepare Payment fills the Settlements form without sending a payment. Review the sender, recipient, and amount, then click Record Settlement.
+3. Open Expenses, choose EQUAL, EXACT, or PERCENTAGE, and enter money and percentages as text.
+4. Keep Same Key checked, record an expense twice, and compare the `HTTP 201` responses and saved JSON. Change its amount with the same key to show `HTTP 409`. Generate New Key starts another request.
+5. Send `10.00` to show `HTTP 422`, or change currency to show `HTTP 400`. Void an active expense to refresh its status, balances, and plan.
+6. Open Users and Groups to create users and groups, check a user's balances by currency, and add or remove members. Removing a member with a non-zero balance shows the backend error. A newly created group becomes the active group.
+7. Record the remaining suggested payments in Settlements, then check that the Dashboard balances are all `"0.0"` and the plan is empty.
+
+If no groups exist yet, use Users and Groups to create the first user and group.
+
+### Input Rules
+
+- Put decimal money and percentages in quotes (like `"100.5"` or `"33.33"`). Whole numbers also work.
+- Money allows at most 1 decimal place (`"10.00"` is rejected) and always comes back in quotes like `"10.0"`.
+- Expense totals must be above `0`; exact shares can be `"0.0"`; percentages must add up to `100`.
+
+### Copy-Paste JSON Payloads
+
+`EQUAL` expense (`POST /groups/{group_id}/expenses`, header `Idempotency-Key: demo-lunch`):
 
 ```json
 {
@@ -92,61 +101,141 @@ send this to `POST /groups/{group_id}/expenses` with `Idempotency-Key: demo-lunc
 }
 ```
 
-For EXACT, each participant supplies `amount`. For PERCENTAGE, each supplies `percentage`.
-Omit the unused fields. Send `from_user_id`, `to_user_id`, `amount`, and matching `currency` to
-`POST /groups/{group_id}/settlements`; it accepts the same optional idempotency header.
-The `/simplify` response has `from_user_id`, `to_user_id`, and quoted `amount` for each suggested payment.
+`EXACT` expense:
 
-Creates return 201, reads and voids return 200, and successful membership removal returns 204.
-Errors use 422 for schema validation, 400 for business rules, 404 for missing records, 409 for
-conflicts, and 500 for internal failures. Validation errors return field locations and messages;
-internal responses omit database details.
-
-## Seed scenario and demo order
-
-`python seed.py` creates Asha, Kabir, Meera, and Ravi in the `Goa Trip Demo` group:
-an EQUAL airport taxi (`1200.5`), EXACT accommodation (`4800.0`), and PERCENTAGE dinner/activities
-(`3000.5`). Ravi pays Kabir `500.0` as a partial settlement. The script prints actual IDs and plans.
-
-On a fresh database, the final balances in INR are:
-
-| User | Net balance |
-|---|---:|
-| Asha | -899.8 |
-| Kabir | 2499.8 |
-| Meera | 600.3 |
-| Ravi | -2200.3 |
-
-Suggested payments: Ravi to Kabir `2200.3`, Asha to Meera `600.3`, and Asha to Kabir `299.5`.
-In Swagger, inspect group details, expense history, balances, and `/simplify`, then record those
-payments through `/settlements`. Verify every balance is `"0.0"` and `/simplify` returns `[]`.
-Use the group's currency in each payment and a distinct `Idempotency-Key` for each real transfer.
-
-Reruns reuse demo users and the group, resume interrupted runs, and preserve later expenses/voids.
-Stable keys prevent duplicate charges. The reserved group name must match the demo's four retained
-members and INR currency; conflicts leave existing data unchanged. Use an explicit reset or a fresh
-`DATABASE_URL` when you need the original scenario again.
-
-## Ten-line syntax reference
-
-These are reference snippets, not one executable program. API service injection is shown in lines 7-8.
-
-```text
-class Base(DeclarativeBase): pass  # Shared table metadata.
-engine = create_engine("sqlite:///./expense_app.db")  # Use the configured app engine in real code.
-SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
-class User(Base): __tablename__ = "users"; id: Mapped[int] = mapped_column(primary_key=True)
-def get_db() -> Generator[Session, None, None]:  # One session per request.
-    with SessionLocal() as session: yield session
-def get_user(user_id: PathId, users: Annotated[UserService, Depends(get_users)]) -> UserData:
-    return users.get(user_id)
-with SessionLocal.begin() as session: session.add(User(name="Asha", email="asha@example.com"))
-users = session.scalars(select(User).order_by(User.id)).all()  # Repository query pattern.
+```json
+{
+  "payer_id": 1,
+  "amount": "100.5",
+  "currency": "INR",
+  "description": "Groceries",
+  "split_type": "EXACT",
+  "participants": [{"user_id": 1, "amount": "60.5"}, {"user_id": 2, "amount": "40.0"}]
+}
 ```
 
-`app/database.py` adds foreign-key enforcement and explicit SQLite transactions to the engine.
-Services own transaction boundaries; `get_db()` only yields and closes the session.
-Routes inject services from the app's session factory so each transaction retry can use a fresh session.
-The transaction context commits on success and rolls back on exception.
+`PERCENTAGE` expense:
 
-Transaction behavior and interview tradeoffs: [PROGRESS.md](PROGRESS.md).
+```json
+{
+  "payer_id": 1,
+  "amount": "100.5",
+  "currency": "INR",
+  "description": "Dinner",
+  "split_type": "PERCENTAGE",
+  "participants": [{"user_id": 1, "percentage": "60"}, {"user_id": 2, "percentage": "40"}]
+}
+```
+
+Settlement (`POST /groups/{group_id}/settlements`, header `Idempotency-Key: settle-1`):
+
+```json
+{
+  "from_user_id": 4,
+  "to_user_id": 2,
+  "amount": "2200.3",
+  "currency": "INR"
+}
+```
+
+## 4. Reset or Use a Practice Database
+
+Default database file: `sqlite:///./expense_app.db`.
+Running `python seed.py` again is safe and keeps any payments or voids you already made.
+
+Wipe everything and reseed fresh (stop Uvicorn first):
+
+```powershell
+python -m app.database --reset
+python seed.py
+```
+
+Practice on a separate database file so `expense_app.db` stays untouched:
+
+```powershell
+$env:DATABASE_URL = "sqlite:///./rehearsal.db"
+python -m app.database
+python seed.py
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+Go back to the default database when done:
+
+```powershell
+Remove-Item Env:DATABASE_URL
+```
+
+## 5. Run Tests and Code Checks
+
+Tests use temporary files and never touch `expense_app.db`.
+The live UI test starts and stops its own seeded FastAPI server on a free local port. It needs no manually running server.
+
+```powershell
+python -m pytest
+python -m pytest tests/test_seed.py -q
+python -m pytest tests/test_ui_client.py -q
+python -m pytest tests/test_ui_app.py -q
+python -m pytest tests/test_ui_live.py -q
+python -m ruff check .
+python -m ruff format --check .
+python -m mypy
+```
+
+## 6. HTTP Status Codes
+
+| Code | Meaning |
+|---|---|
+| `201` | Created a new user, group, expense, or settlement |
+| `200` | Read succeeded, or expense was voided |
+| `204` | Member removed from group (empty response) |
+| `400` | Rule broken (wrong split total, wrong currency, leaving with non-zero balance) |
+| `404` | User, group, or expense not found |
+| `409` | Conflict (email already used, two edits collided, same retry key used with different data) |
+| `422` | Bad input format (extra decimal places, missing or unknown JSON field) |
+| `500` | Unexpected server error (logged on the server, hides database details) |
+
+## 7. Python + SQLAlchemy + FastAPI Cheat Sheet
+
+```python
+from fastapi import Depends, FastAPI
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
+
+# 1. Connect to SQLite and create a session maker
+# In app/database.py, we also turn on foreign keys and explicit BEGIN transactions.
+engine = create_engine("sqlite:///./expense_app.db")
+SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+
+
+# 2. Define a database table
+class Base(DeclarativeBase):
+    pass
+
+
+class User(Base):
+    __tablename__ = "users"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str]
+
+
+# 3. Save inside a transaction (commits if it works, undoes everything if it fails)
+# Each retry in our services opens a brand-new session so stale data is never reused.
+with SessionLocal.begin() as session:
+    session.add(User(name="Asha"))
+
+# 4. Read rows from a table
+with SessionLocal() as session:
+    users = session.scalars(select(User).order_by(User.id)).all()
+
+# 5. Connect a FastAPI URL to a service class
+app = FastAPI()
+
+
+def get_user_service():
+    return UserService(SessionLocal)
+
+
+@app.get("/users/{user_id}")
+def get_user(user_id: int, service=Depends(get_user_service)):
+    return service.get(user_id)
+```

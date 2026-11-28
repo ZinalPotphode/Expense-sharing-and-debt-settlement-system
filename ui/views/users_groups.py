@@ -1,0 +1,140 @@
+"""Manage identities and memberships without duplicating backend validation."""
+
+from collections.abc import Mapping
+
+import streamlit as st
+
+from ui.api_client import ApiClient, Balance, Group, User
+from ui.views import ViewState, money_text, show_error, show_result, user_label
+
+
+def _users(api: ApiClient, users: Mapping[int, User], state: ViewState) -> None:
+    st.subheader("Users")
+    with st.form(state.key("user_form")):
+        name = st.text_input("Name", key=state.key("user_name"))
+        email = st.text_input("Email", key=state.key("user_email"))
+        submitted = st.form_submit_button("Create User")
+    if submitted:
+        result = api.create_user(name, email)
+        state.last_results[(None, "user")] = result
+        if result.ok:
+            st.rerun()
+    created = state.last_results.get((None, "user"))
+    if created is not None:
+        show_result(created, "User Request Result")
+    if not users:
+        st.info("Create a user to start a group.")
+        return
+    st.dataframe(
+        [{"ID": user.id, "Name": user.name, "Email": user.email} for user in users.values()],
+        hide_index=True,
+        width="stretch",
+    )
+    st.subheader("User Cross-Group Balances")
+    user_id = st.selectbox(
+        "User",
+        sorted(users),
+        format_func=lambda user_id: user_label(users, user_id),
+        key=state.key("balance_user"),
+    )
+    details = api.get_user(user_id)
+    if details.data is None:
+        show_error(details, "Could not load user details")
+    else:
+        st.text(f"{details.data.name} (ID {details.data.id}) | {details.data.email}")
+    balances = api.get_user_balances(user_id)
+    if balances.data is None:
+        show_error(balances, "Could not load user balances")
+    elif not balances.data:
+        st.info("This user has no group balances.")
+    else:
+        by_currency: dict[str, list[Balance]] = {}
+        for balance in balances.data:
+            state.known_groups.setdefault(balance.group_id, f"Group {balance.group_id}")
+            by_currency.setdefault(balance.currency, []).append(balance)
+        for currency, rows in sorted(by_currency.items()):
+            st.subheader(f"{currency} Balances")
+            st.dataframe(
+                [
+                    {
+                        "Group ID": row.group_id,
+                        "Group": state.known_groups.get(row.group_id, f"Group {row.group_id}"),
+                        "Membership": "Active" if row.is_active else "Inactive",
+                        "Net Balance": money_text(row.net_balance, currency),
+                    }
+                    for row in rows
+                ],
+                hide_index=True,
+                width="stretch",
+            )
+
+
+def _create_group(api: ApiClient, users: Mapping[int, User], state: ViewState) -> None:
+    st.subheader("Create Group")
+    with st.form(state.key("group_form")):
+        name = st.text_input("Group Name", key=state.key("group_name"))
+        currency = st.text_input("Group Currency", value="INR", key=state.key("group_currency"))
+        members = st.multiselect(
+            "Initial Members",
+            sorted(users),
+            format_func=lambda user_id: user_label(users, user_id),
+            key=state.key("group_members"),
+        )
+        submitted = st.form_submit_button("Create Group")
+    if submitted:
+        result = api.create_group(name, members, currency)
+        state.last_results[(None, "group")] = result
+        if result.data is not None:
+            state.known_groups[result.data.id] = result.data.name
+            state.pending_group_id = result.data.id
+            state.discovered_users.clear()
+            st.rerun()
+    created = state.last_results.get((None, "group"))
+    if created is not None:
+        show_result(created, "Group Request Result")
+
+
+def _members(api: ApiClient, group: Group, users: Mapping[int, User], state: ViewState) -> None:
+    st.subheader("Manage Active Group Members")
+    active_ids = [member.id for member in group.members]
+    available_ids = sorted(set(users) - set(active_ids))
+    if available_ids:
+        add_id = st.selectbox(
+            "Member to Add",
+            available_ids,
+            format_func=lambda user_id: user_label(users, user_id),
+            key=state.key("member_to_add", group.id),
+        )
+        if st.button("Add Member", key=state.key("member_add", group.id)):
+            added = api.add_member(group.id, add_id)
+            state.last_results[(group.id, "member")] = added
+            if added.ok:
+                state.discovered_users.clear()
+                st.rerun()
+    else:
+        st.caption("All users are active members of this group.")
+    if active_ids:
+        remove_id = st.selectbox(
+            "Member to Remove",
+            active_ids,
+            format_func=lambda user_id: user_label(users, user_id),
+            key=state.key("member_to_remove", group.id),
+        )
+        if st.button("Remove Member", key=state.key("member_remove", group.id)):
+            removed = api.remove_member(group.id, remove_id)
+            state.last_results[(group.id, "member")] = removed
+            if removed.ok:
+                state.discovered_users.clear()
+                st.rerun()
+    result = state.last_results.get((group.id, "member"))
+    if result is not None:
+        show_result(result, "Membership Request Result")
+
+
+def render(
+    api: ApiClient, group: Group | None, users: Mapping[int, User], state: ViewState
+) -> None:
+    _users(api, users, state)
+    _create_group(api, users, state)
+    if group is not None:
+        _members(api, group, users, state)

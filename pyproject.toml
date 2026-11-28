@@ -18,5 +18,12 @@ select = ["E", "F", "I", "UP", "B", "SIM"]
 [tool.mypy]
 python_version = "3.11"
 strict = true
-files = ["app", "tests", "seed.py"]
+files = ["app", "ui", "tests", "seed.py"]
 exclude = ["^\\.venv/"]
+
+# Streamlit installs NumPy; its latest stubs need Python 3.12 syntax.
+# Project code stays strictly checked against Python 3.11 and does not use NumPy.
+[[tool.mypy.overrides]]
+module = ["numpy.*"]
+follow_imports = "skip"
+follow_imports_for_stubs = true
