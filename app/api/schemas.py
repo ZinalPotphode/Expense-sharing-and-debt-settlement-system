@@ -2,6 +2,7 @@
 
 from datetime import datetime
 from typing import Annotated, Self
+from uuid import UUID
 
 from pydantic import (
     BaseModel,
@@ -16,11 +17,10 @@ from pydantic import (
 
 from app.api.types import NonNegativeAmount, Percentage, PositiveAmount
 from app.domain.enums import ExpenseStatus, SplitType
-from app.domain.money import MAX_UNITS
 from app.domain.splits import SplitParticipant
 from app.services.dtos import ExpenseCommand, SettlementCommand
 
-Identifier = Annotated[int, Field(strict=True, gt=0, le=MAX_UNITS)]
+Identifier = UUID
 Name = Annotated[str, Field(min_length=1, max_length=100)]
 Currency = Annotated[str, Field(pattern="^[A-Z]{3}$")]
 
@@ -50,7 +50,7 @@ class GroupCreate(RequestModel):
 
     @field_validator("member_ids")
     @classmethod
-    def unique_members(cls, value: tuple[int, ...]) -> tuple[int, ...]:
+    def unique_members(cls, value: tuple[UUID, ...]) -> tuple[UUID, ...]:
         if len(set(value)) != len(value):
             raise ValueError("Initial member IDs must be unique.")
         return value

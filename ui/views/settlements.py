@@ -15,7 +15,7 @@ from ui.views import (
 )
 
 
-def _record(api: ApiClient, group: Group, users: Mapping[int, User], state: ViewState) -> None:
+def _record(api: ApiClient, group: Group, users: Mapping[str, User], state: ViewState) -> None:
     st.subheader("Record Settlement")
     member_ids = [member.id for member in group.members]
     draft = state.payment_drafts.get(group.id)
@@ -81,7 +81,7 @@ def _record(api: ApiClient, group: Group, users: Mapping[int, User], state: View
             st.rerun()
 
 
-def render(api: ApiClient, group: Group, users: Mapping[int, User], state: ViewState) -> None:
+def render(api: ApiClient, group: Group, users: Mapping[str, User], state: ViewState) -> None:
     _record(api, group, users, state)
     result = state.last_results.get((group.id, "settlement"))
     if result is not None:

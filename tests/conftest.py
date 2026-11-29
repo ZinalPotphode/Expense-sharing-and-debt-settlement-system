@@ -1,16 +1,17 @@
-"""Each test owns a temporary SQLite file and never opens the demo database."""
+"""Each test owns the expense_test PostgreSQL database and never opens the demo database."""
 
+import os
 from collections.abc import Iterator
 from decimal import Decimal
-from pathlib import Path
+from uuid import UUID
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import URL, Engine
+from sqlalchemy import Engine
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.database import create_db_engine, init_db
+from app.database import Base, create_db_engine, init_db
 from app.domain.enums import SplitType
 from app.domain.splits import SplitParticipant
 from app.main import create_app
@@ -22,10 +23,16 @@ from app.services.settlements import SettlementService
 from app.services.transactions import TransactionRunner
 from app.services.users import UserService
 
+TEST_DATABASE_URL = os.environ.get(
+    "TEST_DATABASE_URL",
+    "postgresql+psycopg://expense:expense@127.0.0.1:5432/expense_test",
+)
+
 
 @pytest.fixture
-def db_engine(tmp_path: Path) -> Iterator[Engine]:
-    test_engine = create_db_engine(URL.create("sqlite", database=str(tmp_path / "test.db")))
+def db_engine() -> Iterator[Engine]:
+    test_engine = create_db_engine(TEST_DATABASE_URL)
+    Base.metadata.drop_all(bind=test_engine)
     init_db(test_engine)
     try:
         yield test_engine
@@ -46,7 +53,7 @@ def db_session(session_factory: sessionmaker[Session]) -> Iterator[Session]:
 
 @pytest.fixture
 def transactions(session_factory: sessionmaker[Session]) -> TransactionRunner:
-    return TransactionRunner(session_factory)
+    return TransactionRunner(session_factory, base_backoff_seconds=0.0)
 
 
 @pytest.fixture
@@ -77,7 +84,7 @@ def balance_service(transactions: TransactionRunner) -> BalanceService:
 @pytest.fixture
 def trip(
     user_service: UserService, group_service: GroupService
-) -> tuple[int, tuple[int, ...], int]:
+) -> tuple[UUID, tuple[UUID, ...], UUID]:
     members = tuple(
         user_service.create(name, f"{name.lower()}@example.com").id
         for name in ("Asha", "Kabir", "Meera", "Ravi")
@@ -88,7 +95,7 @@ def trip(
 
 
 @pytest.fixture
-def expense_command(trip: tuple[int, tuple[int, ...], int]) -> ExpenseCommand:
+def expense_command(trip: tuple[UUID, tuple[UUID, ...], UUID]) -> ExpenseCommand:
     _, members, _ = trip
     return ExpenseCommand(
         payer_id=members[0],
@@ -111,19 +118,19 @@ def client(api_app: FastAPI) -> Iterator[TestClient]:
 
 
 @pytest.fixture
-def api_trip(client: TestClient) -> tuple[int, tuple[int, ...], int]:
-    users: list[int] = []
+def api_trip(client: TestClient) -> tuple[str, tuple[str, ...], str]:
+    users: list[str] = []
     for name in ("Asha", "Kabir", "Meera", "Ravi", "Outsider"):
         result = client.post("/users", json={"name": name, "email": f"{name.lower()}@example.com"})
         assert result.status_code == 201
-        users.append(int(result.json()["id"]))
+        users.append(result.json()["id"])
     result = client.post("/groups", json={"name": "Goa trip", "member_ids": users[:4]})
     assert result.status_code == 201
-    return int(result.json()["id"]), tuple(users[:4]), users[4]
+    return result.json()["id"], tuple(users[:4]), users[4]
 
 
 @pytest.fixture
-def api_expense(api_trip: tuple[int, tuple[int, ...], int]) -> dict[str, object]:
+def api_expense(api_trip: tuple[str, tuple[str, ...], str]) -> dict[str, object]:
     return {
         "payer_id": api_trip[1][0],
         "amount": "100.5",

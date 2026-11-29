@@ -1,4 +1,4 @@
-"""Schema constraints and SQLite transaction behavior, independent of HTTP."""
+"""Schema constraints and PostgreSQL transaction behavior, independent of HTTP."""
 
 from __future__ import annotations
 
@@ -8,10 +8,11 @@ import sys
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
+from uuid import UUID
 
 import pytest
-from sqlalchemy import URL, Engine, inspect, select, text
-from sqlalchemy.exc import IntegrityError, StatementError
+from sqlalchemy import Engine, inspect, select, text
+from sqlalchemy.exc import DataError, IntegrityError, ProgrammingError, StatementError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app import database
@@ -44,12 +45,12 @@ EXPECTED_TABLES = {
 
 @dataclass(frozen=True)
 class SampleGroup:
-    group_id: int
-    first_user_id: int
-    second_user_id: int
-    outsider_id: int
-    expense_id: int
-    settlement_id: int
+    group_id: UUID
+    first_user_id: UUID
+    second_user_id: UUID
+    outsider_id: UUID
+    expense_id: UUID
+    settlement_id: UUID
 
 
 @pytest.fixture
@@ -103,13 +104,6 @@ def test_init_db_is_repeatable(db_engine: Engine) -> None:
     assert set(inspect(db_engine).get_table_names()) == EXPECTED_TABLES
 
 
-def test_foreign_keys_and_busy_timeout_apply_to_every_connection(db_engine: Engine) -> None:
-    with db_engine.connect() as first, db_engine.connect() as second:
-        for connection in (first, second):
-            assert connection.scalar(text("PRAGMA foreign_keys")) == 1
-            assert connection.scalar(text("PRAGMA busy_timeout")) == 5000
-
-
 def test_defaults_and_utc_timestamp_round_trip(
     db_session: Session, sample_group: SampleGroup
 ) -> None:
@@ -135,7 +129,7 @@ def test_defaults_and_utc_timestamp_round_trip(
 def test_email_uniqueness_is_case_insensitive(
     db_session: Session, sample_group: SampleGroup
 ) -> None:
-    with pytest.raises(IntegrityError, match="UNIQUE constraint"), db_session.begin():
+    with pytest.raises(IntegrityError), db_session.begin():
         db_session.add(User(name="Duplicate", email="ASHA@EXAMPLE.COM"))
         db_session.flush()
 
@@ -146,20 +140,20 @@ def test_invalid_names_are_rejected(
     db_session: Session, name: str, model: type[User | Group]
 ) -> None:
     row = User(name=name, email="user@example.com") if model is User else Group(name=name)
-    with pytest.raises(IntegrityError, match="CHECK constraint"), db_session.begin():
+    with pytest.raises((IntegrityError, DataError)), db_session.begin():
         db_session.add(row)
         db_session.flush()
 
 
 @pytest.mark.parametrize("currency", ["inr", "IN", "INRR", "123"])
 def test_invalid_currency_is_rejected(db_session: Session, currency: str) -> None:
-    with pytest.raises(IntegrityError, match="CHECK constraint"), db_session.begin():
+    with pytest.raises((IntegrityError, DataError)), db_session.begin():
         db_session.add(Group(name="Trip", currency=currency))
         db_session.flush()
 
 
 def test_negative_group_version_is_rejected(db_session: Session) -> None:
-    with pytest.raises(IntegrityError, match="CHECK constraint"), db_session.begin():
+    with pytest.raises(IntegrityError), db_session.begin():
         db_session.add(Group(name="Trip", version=-1))
         db_session.flush()
 
@@ -167,21 +161,21 @@ def test_negative_group_version_is_rejected(db_session: Session) -> None:
 def test_membership_cannot_reference_missing_group(
     db_session: Session, sample_group: SampleGroup
 ) -> None:
-    with pytest.raises(IntegrityError, match="FOREIGN KEY constraint"), db_session.begin():
-        db_session.add(GroupMember(group_id=9999, user_id=sample_group.first_user_id))
+    with pytest.raises(IntegrityError), db_session.begin():
+        db_session.add(GroupMember(group_id=UUID(int=9999), user_id=sample_group.first_user_id))
         db_session.flush()
 
 
 def test_membership_cannot_reference_missing_user(
     db_session: Session, sample_group: SampleGroup
 ) -> None:
-    with pytest.raises(IntegrityError, match="FOREIGN KEY constraint"), db_session.begin():
-        db_session.add(GroupMember(group_id=sample_group.group_id, user_id=9999))
+    with pytest.raises(IntegrityError), db_session.begin():
+        db_session.add(GroupMember(group_id=sample_group.group_id, user_id=UUID(int=9999)))
         db_session.flush()
 
 
 def test_balance_requires_membership(db_session: Session, sample_group: SampleGroup) -> None:
-    with pytest.raises(IntegrityError, match="FOREIGN KEY constraint"), db_session.begin():
+    with pytest.raises(IntegrityError), db_session.begin():
         db_session.add(
             GroupMemberBalance(group_id=sample_group.group_id, user_id=sample_group.outsider_id)
         )
@@ -189,7 +183,7 @@ def test_balance_requires_membership(db_session: Session, sample_group: SampleGr
 
 
 def test_expense_payer_requires_membership(db_session: Session, sample_group: SampleGroup) -> None:
-    with pytest.raises(IntegrityError, match="FOREIGN KEY constraint"), db_session.begin():
+    with pytest.raises(IntegrityError), db_session.begin():
         db_session.add(
             Expense(
                 group_id=sample_group.group_id,
@@ -207,7 +201,7 @@ def test_settlement_participants_require_membership(
 ) -> None:
     sender = sample_group.outsider_id if outsider_is_sender else sample_group.first_user_id
     recipient = sample_group.first_user_id if outsider_is_sender else sample_group.outsider_id
-    with pytest.raises(IntegrityError, match="FOREIGN KEY constraint"), db_session.begin():
+    with pytest.raises(IntegrityError), db_session.begin():
         db_session.add(
             Settlement(
                 group_id=sample_group.group_id,
@@ -220,7 +214,7 @@ def test_settlement_participants_require_membership(
 
 
 def test_self_settlement_is_rejected(db_session: Session, sample_group: SampleGroup) -> None:
-    with pytest.raises(IntegrityError, match="CHECK constraint"), db_session.begin():
+    with pytest.raises(IntegrityError), db_session.begin():
         db_session.add(
             Settlement(
                 group_id=sample_group.group_id,
@@ -251,7 +245,7 @@ def test_money_columns_reject_invalid_values(
 ) -> None:
     # Identifiers come only from the fixed cases above; values are bound parameters.
     statement = text(f"UPDATE {table} SET {column} = :value")
-    with pytest.raises(IntegrityError, match="CHECK constraint"), db_session.begin():
+    with pytest.raises((IntegrityError, DataError)), db_session.begin():
         db_session.execute(statement, {"value": value})
 
 
@@ -289,12 +283,12 @@ def test_zero_splits_and_signed_balances_are_allowed(
 def test_enum_and_boolean_constraints_apply_to_raw_sql(
     db_session: Session, sample_group: SampleGroup, table: str, column: str, value: int | str
 ) -> None:
-    with pytest.raises(IntegrityError, match="CHECK constraint"), db_session.begin():
+    with pytest.raises((IntegrityError, DataError, ProgrammingError)), db_session.begin():
         db_session.execute(text(f"UPDATE {table} SET {column} = :value"), {"value": value})
 
 
 def test_duplicate_split_is_rejected(db_session: Session, sample_group: SampleGroup) -> None:
-    with pytest.raises(IntegrityError, match="UNIQUE constraint"), db_session.begin():
+    with pytest.raises(IntegrityError), db_session.begin():
         db_session.add(
             ExpenseSplit(
                 expense_id=sample_group.expense_id,
@@ -308,7 +302,7 @@ def test_duplicate_split_is_rejected(db_session: Session, sample_group: SampleGr
 def test_void_status_requires_void_timestamp(
     db_session: Session, sample_group: SampleGroup
 ) -> None:
-    with pytest.raises(IntegrityError, match="CHECK constraint"), db_session.begin():
+    with pytest.raises(IntegrityError), db_session.begin():
         db_session.execute(
             text("UPDATE expenses SET status = 'VOID' WHERE id = :id"),
             {"id": sample_group.expense_id},
@@ -351,12 +345,12 @@ def test_deactivated_membership_preserves_history(
 def test_referenced_records_cannot_be_deleted(
     db_session: Session, sample_group: SampleGroup, table: str
 ) -> None:
-    with pytest.raises(IntegrityError, match="FOREIGN KEY constraint"), db_session.begin():
+    with pytest.raises(IntegrityError), db_session.begin():
         db_session.execute(text(f"DELETE FROM {table}"))
 
 
 def make_idempotency_record(
-    group_id: int,
+    group_id: UUID,
     operation: IdempotencyOperation = IdempotencyOperation.EXPENSE_CREATE,
     key: str = "trip-lunch-001",
 ) -> IdempotencyRecord:
@@ -366,7 +360,10 @@ def make_idempotency_record(
         key=key,
         request_hash="a" * 64,
         response_status=201,
-        response_body={"id": 1, "amount": "10.0"},
+        response_body={
+            "id": "00000000-0000-7000-8000-000000000001",
+            "amount": "10.0",
+        },
     )
 
 
@@ -375,7 +372,7 @@ def test_idempotency_key_is_unique_within_group_and_operation(
 ) -> None:
     with db_session.begin():
         db_session.add(make_idempotency_record(sample_group.group_id))
-    with pytest.raises(IntegrityError, match="UNIQUE constraint"), db_session.begin():
+    with pytest.raises(IntegrityError), db_session.begin():
         db_session.add(make_idempotency_record(sample_group.group_id))
         db_session.flush()
 
@@ -400,7 +397,10 @@ def test_idempotency_key_can_be_reused_across_groups_and_operations(
     records = list(db_session.scalars(select(IdempotencyRecord)))
     assert len(records) == 3
     assert all(record.response_status == 201 for record in records)
-    assert all(record.response_body == {"id": 1, "amount": "10.0"} for record in records)
+    assert all(
+        record.response_body == {"id": "00000000-0000-7000-8000-000000000001", "amount": "10.0"}
+        for record in records
+    )
 
 
 @pytest.mark.parametrize(
@@ -418,7 +418,7 @@ def test_idempotency_metadata_constraints(
 ) -> None:
     with db_session.begin():
         db_session.add(make_idempotency_record(sample_group.group_id))
-    with pytest.raises(IntegrityError, match="CHECK constraint"), db_session.begin():
+    with pytest.raises((IntegrityError, DataError)), db_session.begin():
         db_session.execute(
             text(f"UPDATE idempotency_records SET {column} = :value"), {"value": value}
         )
@@ -490,9 +490,11 @@ def test_dependency_closes_session_without_committing(
         assert list(check_session.scalars(select(User))) == []
 
 
-def test_cli_initializes_preserves_and_resets_temporary_database(tmp_path: Path) -> None:
-    database_path = tmp_path / "cli.db"
-    database_url = URL.create("sqlite", database=str(database_path))
+def test_cli_initializes_preserves_and_resets_temporary_database() -> None:
+    database_url = os.environ.get(
+        "TEST_DATABASE_URL",
+        "postgresql+psycopg://expense:expense@127.0.0.1:5432/expense_test",
+    )
     cli_environment = {**os.environ, "DATABASE_URL": str(database_url)}
 
     def run_cli(*arguments: str) -> str:
@@ -507,7 +509,7 @@ def test_cli_initializes_preserves_and_resets_temporary_database(tmp_path: Path)
         assert result.stderr == ""
         return result.stdout
 
-    assert "Initialized database:" in run_cli()
+    assert "Reset database:" in run_cli("--reset")
     test_engine = create_db_engine(database_url)
     try:
         test_sessions = sessionmaker(bind=test_engine)

@@ -1,1 +1,1 @@
-"""HTTP adapters for the fifteen expense sharing API operations."""
+"""HTTP adapters for the expense sharing API."""

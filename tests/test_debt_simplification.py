@@ -5,17 +5,33 @@ from decimal import Decimal
 from itertools import permutations, product
 from types import MappingProxyType
 from typing import cast
+from uuid import UUID
 
 import pytest
 
 from app.domain import money
-from app.domain.debts import Transfer, simplify_balances
+from app.domain.debts import Transfer as DebtTransfer
+from app.domain.debts import simplify_balances as debt_simplify_balances
 from app.domain.money import MAX_UNITS, format_units, to_units
 
 
-def assert_clears_balances(balances: Mapping[int, int], transfers: tuple[Transfer, ...]) -> None:
+def uid(value: int) -> UUID:
+    return UUID(int=value)
+
+
+def Transfer(from_user_id: int, to_user_id: int, amount_units: int) -> DebtTransfer:
+    return DebtTransfer(uid(from_user_id), uid(to_user_id), amount_units)
+
+
+def simplify_balances(balances: Mapping[int, int]) -> tuple[DebtTransfer, ...]:
+    return debt_simplify_balances({uid(user_id): balance for user_id, balance in balances.items()})
+
+
+def assert_clears_balances(
+    balances: Mapping[int, int], transfers: tuple[DebtTransfer, ...]
+) -> None:
     """Apply payments independently, checking that every payment reduces both positions."""
-    remaining = dict(balances)
+    remaining = {uid(user_id): balance for user_id, balance in balances.items()}
     for transfer in transfers:
         sender, recipient, amount = (
             transfer.from_user_id,
@@ -70,7 +86,7 @@ def test_empty_or_settled_group_has_no_transfers(balances: dict[int, int]) -> No
     ],
 )
 def test_exact_pairs_use_ascending_debtor_and_creditor_ids(
-    balances: dict[int, int], expected: tuple[Transfer, ...]
+    balances: dict[int, int], expected: tuple[DebtTransfer, ...]
 ) -> None:
     transfers = simplify_balances(balances)
     assert transfers == expected
@@ -110,7 +126,7 @@ def test_exact_pair_prepass_avoids_splitting_a_matching_payment() -> None:
     ],
 )
 def test_heaps_match_largest_positions_and_resolve_ties_by_user_id(
-    balances: dict[int, int], expected: tuple[Transfer, ...]
+    balances: dict[int, int], expected: tuple[DebtTransfer, ...]
 ) -> None:
     transfers = simplify_balances(balances)
     assert transfers == expected
@@ -125,16 +141,16 @@ def test_nonzero_sum_is_rejected(balances: dict[int, int]) -> None:
 
 @pytest.mark.parametrize("user_id", [0, -1, True, "1", None])
 def test_invalid_user_ids_are_rejected_even_for_zero_balances(user_id: object) -> None:
-    balances = cast(Mapping[int, int], {user_id: 0})
-    with pytest.raises(ValueError, match="positive integers"):
-        simplify_balances(balances)
+    balances = cast(Mapping[UUID, int], {user_id: 0})
+    with pytest.raises(ValueError, match="UUIDs"):
+        debt_simplify_balances(balances)
 
 
 @pytest.mark.parametrize("balance", [True, False, "0", None, Decimal(0)])
 def test_noninteger_balances_are_rejected(balance: object) -> None:
-    balances = cast(Mapping[int, int], {1: balance})
-    with pytest.raises(ValueError, match="signed SQLite integers"):
-        simplify_balances(balances)
+    balances = cast(Mapping[UUID, int], {uid(1): balance})
+    with pytest.raises(ValueError, match="signed 64-bit integers"):
+        debt_simplify_balances(balances)
 
 
 @pytest.mark.parametrize(
@@ -144,8 +160,8 @@ def test_noninteger_balances_are_rejected(balance: object) -> None:
         {1: -MAX_UNITS - 2, 2: MAX_UNITS, 3: 2},
     ],
 )
-def test_balances_outside_sqlite_integer_range_are_rejected(balances: dict[int, int]) -> None:
-    with pytest.raises(ValueError, match="signed SQLite integers"):
+def test_balances_outside_64_bit_integer_range_are_rejected(balances: dict[int, int]) -> None:
+    with pytest.raises(ValueError, match="signed 64-bit integers"):
         simplify_balances(balances)
 
 
@@ -163,8 +179,8 @@ def test_balances_outside_sqlite_integer_range_are_rejected(balances: dict[int, 
         ),
     ],
 )
-def test_sqlite_boundaries_and_large_aggregate_totals_remain_exact(
-    balances: dict[int, int], expected: tuple[Transfer, ...]
+def test_postgresql_bigint_boundaries_and_large_aggregate_totals_remain_exact(
+    balances: dict[int, int], expected: tuple[DebtTransfer, ...]
 ) -> None:
     transfers = simplify_balances(balances)
     assert transfers == expected

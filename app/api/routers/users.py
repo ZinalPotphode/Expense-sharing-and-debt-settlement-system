@@ -2,7 +2,7 @@
 
 from fastapi import APIRouter
 
-from app.api.dependencies import PathId, Users
+from app.api.dependencies import Page, PathId, Users
 from app.api.schemas import UserCreate, UserResponse
 from app.services.dtos import UserData
 
@@ -15,8 +15,8 @@ def create_user(payload: UserCreate, users: Users) -> UserData:
 
 
 @router.get("", response_model=list[UserResponse])
-def list_users(users: Users) -> tuple[UserData, ...]:
-    return users.list()
+def list_users(users: Users, page: Page) -> tuple[UserData, ...]:
+    return users.list(page.limit, page.offset)
 
 
 @router.get("/{user_id}", response_model=UserResponse)

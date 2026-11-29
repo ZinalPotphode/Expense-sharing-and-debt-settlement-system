@@ -64,13 +64,13 @@ def test_zero_is_valid_for_individual_splits() -> None:
     assert NONNEGATIVE_AMOUNT.dump_json(Decimal(0)) == b'"0.0"'
 
 
-def test_sqlite_integer_limit_is_respected_exactly() -> None:
+def test_postgresql_bigint_limit_is_respected_exactly() -> None:
     largest_amount = "922337203685477580.7"
     assert to_units(largest_amount) == MAX_UNITS
     assert format_units(MAX_UNITS) == largest_amount
-    with pytest.raises(ValueError, match="storage capacity"):
+    with pytest.raises(ValueError, match="signed 64-bit integer capacity"):
         to_units("922337203685477580.8")
-    with pytest.raises(ValidationError, match="storage capacity"):
+    with pytest.raises(ValidationError, match="signed 64-bit integer capacity"):
         POSITIVE_AMOUNT.validate_python("922337203685477580.8")
 
 

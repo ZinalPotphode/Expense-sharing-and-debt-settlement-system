@@ -1,11 +1,14 @@
 """Database integration tests for service use cases, independent of HTTP routing."""
 
+import logging
 from dataclasses import replace
 from decimal import Decimal
 from typing import cast
+from uuid import UUID
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import event, func, select
+from sqlalchemy.engine import Connection, Engine, ExecutionContext
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.domain.enums import ExpenseStatus, SplitType
@@ -45,10 +48,11 @@ def test_invalid_users_are_rejected(user_service: UserService, name: str, email:
 def test_missing_user_and_group_raise_not_found(
     user_service: UserService, group_service: GroupService
 ) -> None:
+    missing_id = UUID(int=999)
     with pytest.raises(NotFoundError):
-        user_service.get(999)
+        user_service.get(missing_id)
     with pytest.raises(NotFoundError):
-        group_service.get(999)
+        group_service.get(missing_id)
 
 
 @pytest.mark.parametrize("identifier", [0, -1, True, MAX_UNITS + 1])
@@ -56,15 +60,15 @@ def test_invalid_identifiers_are_rejected(
     user_service: UserService, group_service: GroupService, identifier: int
 ) -> None:
     with pytest.raises(BusinessRuleError):
-        user_service.get(identifier)
+        user_service.get(cast(UUID, identifier))
     with pytest.raises(BusinessRuleError):
-        group_service.get(identifier)
+        group_service.get(cast(UUID, identifier))
 
 
 def test_group_creation_addition_removal_and_readdition(
     group_service: GroupService,
     balance_service: BalanceService,
-    trip: tuple[int, tuple[int, ...], int],
+    trip: tuple[UUID, tuple[UUID, ...], UUID],
 ) -> None:
     group_id, members, outsider = trip
     assert tuple(user.id for user in group_service.get(group_id).members) == members
@@ -79,6 +83,39 @@ def test_group_creation_addition_removal_and_readdition(
     balance_service.reconcile(group_id)
 
 
+def test_group_listing_loads_active_members_in_one_batch(
+    db_engine: Engine,
+    group_service: GroupService,
+    trip: tuple[UUID, tuple[UUID, ...], UUID],
+) -> None:
+    group_id, members, _ = trip
+    second_group = group_service.create("Second group", members)
+    group_service.remove_member(group_id, members[-1])
+    queries: list[str] = []
+
+    def record_select(
+        connection: Connection,
+        cursor: object,
+        statement: str,
+        parameters: object,
+        context: ExecutionContext,
+        executemany: bool,
+    ) -> None:
+        if statement.lstrip().upper().startswith("SELECT") and "group_members" in statement.lower():
+            queries.append(statement)
+
+    event.listen(db_engine, "before_cursor_execute", record_select)
+    try:
+        groups = group_service.list()
+    finally:
+        event.remove(db_engine, "before_cursor_execute", record_select)
+    assert {group.id for group in groups} == {group_id, second_group.id}
+    members_by_group = {group.id: tuple(member.id for member in group.members) for group in groups}
+    assert members_by_group[group_id] == members[:-1]
+    assert members_by_group[second_group.id] == members
+    assert len(queries) == 1
+
+
 @pytest.mark.parametrize(
     ("name", "currency", "members"),
     [("", "INR", (1,)), ("Trip", "inr", (1,)), ("Trip", "INR", ()), ("Trip", "INR", (1, 1))],
@@ -88,7 +125,7 @@ def test_invalid_group_inputs_fail_before_persistence(
     session_factory: sessionmaker[Session],
     name: str,
     currency: str,
-    members: tuple[int, ...],
+    members: tuple[UUID, ...],
 ) -> None:
     with pytest.raises(BusinessRuleError):
         group_service.create(name, members, currency)
@@ -101,7 +138,7 @@ def test_unknown_initial_member_does_not_leave_an_orphan_group(
 ) -> None:
     user = user_service.create("Asha", "asha@example.com")
     with pytest.raises(NotFoundError):
-        group_service.create("Trip", [user.id, 999])
+        group_service.create("Trip", [user.id, UUID(int=999)])
     with session_factory() as session:
         assert session.scalar(select(func.count()).select_from(Group)) == 0
 
@@ -110,7 +147,7 @@ def test_full_lifecycle_with_all_split_types_and_partial_settlement(
     expense_service: ExpenseService,
     settlement_service: SettlementService,
     balance_service: BalanceService,
-    trip: tuple[int, tuple[int, ...], int],
+    trip: tuple[UUID, tuple[UUID, ...], UUID],
     expense_command: ExpenseCommand,
 ) -> None:
     group_id, members, _ = trip
@@ -173,7 +210,7 @@ def test_full_lifecycle_with_all_split_types_and_partial_settlement(
 def test_payer_can_pay_without_participating_in_the_split(
     expense_service: ExpenseService,
     balance_service: BalanceService,
-    trip: tuple[int, tuple[int, ...], int],
+    trip: tuple[UUID, tuple[UUID, ...], UUID],
 ) -> None:
     group_id, members, _ = trip
     expense_service.create(
@@ -198,7 +235,7 @@ def test_nonzero_balance_blocks_removal(
     group_service: GroupService,
     expense_service: ExpenseService,
     balance_service: BalanceService,
-    trip: tuple[int, tuple[int, ...], int],
+    trip: tuple[UUID, tuple[UUID, ...], UUID],
     expense_command: ExpenseCommand,
 ) -> None:
     group_id, members, _ = trip
@@ -212,12 +249,12 @@ def test_nonzero_balance_blocks_removal(
 def test_void_preserves_history_and_exactly_reverses_the_postings(
     expense_service: ExpenseService,
     balance_service: BalanceService,
-    trip: tuple[int, tuple[int, ...], int],
+    trip: tuple[UUID, tuple[UUID, ...], UUID],
     expense_command: ExpenseCommand,
 ) -> None:
     group_id, _, _ = trip
     created = expense_service.create(group_id, expense_command)
-    expense_id = cast(int, created.body["id"])
+    expense_id = UUID(str(created.body["id"]))
     before = expense_service.list(group_id)[0]
     voided = expense_service.void(group_id, expense_id)
     assert voided.status is ExpenseStatus.VOID
@@ -236,7 +273,7 @@ def test_void_uses_retained_balance_rows_and_readdition_preserves_the_reversed_d
     expense_service: ExpenseService,
     settlement_service: SettlementService,
     balance_service: BalanceService,
-    trip: tuple[int, tuple[int, ...], int],
+    trip: tuple[UUID, tuple[UUID, ...], UUID],
     expense_command: ExpenseCommand,
 ) -> None:
     group_id, members, _ = trip
@@ -246,7 +283,7 @@ def test_void_uses_retained_balance_rows_and_readdition_preserves_the_reversed_d
     created = expense_service.create(group_id, command, "original")
     settlement_service.create(group_id, SettlementCommand(members[1], members[0], Decimal(10)))
     group_service.remove_member(group_id, members[1])
-    expense_service.void(group_id, cast(int, created.body["id"]))
+    expense_service.void(group_id, UUID(str(created.body["id"])))
     former_member = balance_service.group_balances(group_id)[1]
     assert former_member.is_active is False and former_member.net_balance == "10.0"
     balance_service.reconcile(group_id)
@@ -260,14 +297,14 @@ def test_void_uses_retained_balance_rows_and_readdition_preserves_the_reversed_d
 def test_void_is_scoped_to_the_requested_group(
     group_service: GroupService,
     expense_service: ExpenseService,
-    trip: tuple[int, tuple[int, ...], int],
+    trip: tuple[UUID, tuple[UUID, ...], UUID],
     expense_command: ExpenseCommand,
 ) -> None:
     group_id, members, _ = trip
     created = expense_service.create(group_id, expense_command)
     other = group_service.create("Other", members)
     with pytest.raises(NotFoundError):
-        expense_service.void(other.id, cast(int, created.body["id"]))
+        expense_service.void(other.id, UUID(str(created.body["id"])))
     assert expense_service.list(group_id)[0].status is ExpenseStatus.ACTIVE
 
 
@@ -275,7 +312,7 @@ def test_void_is_scoped_to_the_requested_group(
 def test_currency_mismatch_rejects_expenses_and_settlements(
     expense_service: ExpenseService,
     settlement_service: SettlementService,
-    trip: tuple[int, tuple[int, ...], int],
+    trip: tuple[UUID, tuple[UUID, ...], UUID],
     expense_command: ExpenseCommand,
     currency: str,
 ) -> None:
@@ -294,7 +331,7 @@ def test_nonmembers_and_inactive_members_cannot_create_ledger_entries(
     group_service: GroupService,
     expense_service: ExpenseService,
     settlement_service: SettlementService,
-    trip: tuple[int, tuple[int, ...], int],
+    trip: tuple[UUID, tuple[UUID, ...], UUID],
     expense_command: ExpenseCommand,
 ) -> None:
     group_id, members, outsider = trip
@@ -315,7 +352,7 @@ def test_nonmembers_and_inactive_members_cannot_create_ledger_entries(
 def test_invalid_amounts_are_rejected_by_services(
     expense_service: ExpenseService,
     settlement_service: SettlementService,
-    trip: tuple[int, tuple[int, ...], int],
+    trip: tuple[UUID, tuple[UUID, ...], UUID],
     expense_command: ExpenseCommand,
     amount: str,
 ) -> None:
@@ -331,7 +368,7 @@ def test_invalid_amounts_are_rejected_by_services(
 def test_settlement_allows_overpayment_and_blocks_self_payment(
     settlement_service: SettlementService,
     balance_service: BalanceService,
-    trip: tuple[int, tuple[int, ...], int],
+    trip: tuple[UUID, tuple[UUID, ...], UUID],
 ) -> None:
     group_id, members, _ = trip
     settlement_service.create(group_id, SettlementCommand(members[1], members[0], Decimal(10)))
@@ -350,7 +387,7 @@ def test_user_balances_keep_different_currencies_separate(
     group_service: GroupService,
     settlement_service: SettlementService,
     balance_service: BalanceService,
-    trip: tuple[int, tuple[int, ...], int],
+    trip: tuple[UUID, tuple[UUID, ...], UUID],
 ) -> None:
     group_id, members, _ = trip
     other = group_service.create("US trip", members, "USD")
@@ -367,13 +404,13 @@ def test_expense_idempotency_returns_original_response_even_after_void(
     expense_service: ExpenseService,
     balance_service: BalanceService,
     session_factory: sessionmaker[Session],
-    trip: tuple[int, tuple[int, ...], int],
+    trip: tuple[UUID, tuple[UUID, ...], UUID],
     expense_command: ExpenseCommand,
 ) -> None:
     group_id, _, _ = trip
     original = expense_service.create(group_id, expense_command, "lunch")
     assert expense_service.create(group_id, expense_command, "lunch") == original
-    expense_service.void(group_id, cast(int, original.body["id"]))
+    expense_service.void(group_id, UUID(str(original.body["id"])))
     assert expense_service.create(group_id, expense_command, "lunch") == original
     assert original.body["status"] == "ACTIVE"
     assert expense_service.list(group_id)[0].status is ExpenseStatus.VOID
@@ -385,7 +422,7 @@ def test_expense_idempotency_returns_original_response_even_after_void(
 
 def test_stored_idempotent_response_is_not_changed_by_mutating_a_returned_body(
     expense_service: ExpenseService,
-    trip: tuple[int, tuple[int, ...], int],
+    trip: tuple[UUID, tuple[UUID, ...], UUID],
     expense_command: ExpenseCommand,
 ) -> None:
     group_id, _, _ = trip
@@ -402,7 +439,7 @@ def test_stored_idempotent_response_is_not_changed_by_mutating_a_returned_body(
 def test_same_key_with_changed_payload_conflicts_without_extra_postings(
     expense_service: ExpenseService,
     balance_service: BalanceService,
-    trip: tuple[int, tuple[int, ...], int],
+    trip: tuple[UUID, tuple[UUID, ...], UUID],
     expense_command: ExpenseCommand,
 ) -> None:
     group_id, members, _ = trip
@@ -420,7 +457,7 @@ def test_same_key_with_changed_payload_conflicts_without_extra_postings(
 
 def test_request_hash_normalizes_participant_order_and_equivalent_decimal_inputs(
     expense_service: ExpenseService,
-    trip: tuple[int, tuple[int, ...], int],
+    trip: tuple[UUID, tuple[UUID, ...], UUID],
     expense_command: ExpenseCommand,
 ) -> None:
     group_id, members, _ = trip
@@ -458,7 +495,7 @@ def test_settlement_idempotency_and_operation_scoping(
     expense_service: ExpenseService,
     settlement_service: SettlementService,
     balance_service: BalanceService,
-    trip: tuple[int, tuple[int, ...], int],
+    trip: tuple[UUID, tuple[UUID, ...], UUID],
     expense_command: ExpenseCommand,
 ) -> None:
     group_id, members, _ = trip
@@ -473,10 +510,50 @@ def test_settlement_idempotency_and_operation_scoping(
     assert len(settlement_service.list(group_id)) == 1
 
 
+def test_ledger_write_logs_include_event_group_and_entity_ids(
+    caplog: pytest.LogCaptureFixture,
+    expense_service: ExpenseService,
+    settlement_service: SettlementService,
+    trip: tuple[UUID, tuple[UUID, ...], UUID],
+    expense_command: ExpenseCommand,
+) -> None:
+    group_id, members, _ = trip
+    with caplog.at_level(logging.INFO):
+        expense = expense_service.create(group_id, expense_command, "logged-expense")
+        expense_service.create(group_id, expense_command, "logged-expense")
+        expense_service.void(group_id, UUID(str(expense.body["id"])))
+        settlement = settlement_service.create(
+            group_id,
+            SettlementCommand(members[0], members[1], Decimal("1.0")),
+            "logged-settlement",
+        )
+        settlement_service.create(
+            group_id,
+            SettlementCommand(members[0], members[1], Decimal("1.0")),
+            "logged-settlement",
+        )
+
+    events = {
+        record.getMessage(): record
+        for record in caplog.records
+        if record.name in {"app.services.expenses", "app.services.settlements"}
+    }
+    assert set(events) == {
+        "Expense created",
+        "Expense replayed",
+        "Expense voided",
+        "Settlement created",
+        "Settlement replayed",
+    }
+    assert events["Expense created"].__dict__["group_id"] == str(group_id)
+    assert events["Expense created"].__dict__["expense_id"] == expense.body["id"]
+    assert events["Settlement created"].__dict__["settlement_id"] == settlement.body["id"]
+
+
 def test_same_key_in_different_groups_is_independent(
     group_service: GroupService,
     expense_service: ExpenseService,
-    trip: tuple[int, tuple[int, ...], int],
+    trip: tuple[UUID, tuple[UUID, ...], UUID],
     expense_command: ExpenseCommand,
 ) -> None:
     group_id, members, _ = trip
@@ -489,7 +566,7 @@ def test_same_key_in_different_groups_is_independent(
 @pytest.mark.parametrize("key", ["", "   ", "x" * 256])
 def test_invalid_idempotency_keys_are_rejected(
     expense_service: ExpenseService,
-    trip: tuple[int, tuple[int, ...], int],
+    trip: tuple[UUID, tuple[UUID, ...], UUID],
     expense_command: ExpenseCommand,
     key: str,
 ) -> None:
@@ -500,7 +577,7 @@ def test_invalid_idempotency_keys_are_rejected(
 def test_requests_without_keys_are_distinct_creations(
     expense_service: ExpenseService,
     session_factory: sessionmaker[Session],
-    trip: tuple[int, tuple[int, ...], int],
+    trip: tuple[UUID, tuple[UUID, ...], UUID],
     expense_command: ExpenseCommand,
 ) -> None:
     first = expense_service.create(trip[0], expense_command)
@@ -514,7 +591,7 @@ def test_balance_overflow_rolls_back_ledger_version_and_idempotency(
     settlement_service: SettlementService,
     balance_service: BalanceService,
     session_factory: sessionmaker[Session],
-    trip: tuple[int, tuple[int, ...], int],
+    trip: tuple[UUID, tuple[UUID, ...], UUID],
 ) -> None:
     group_id, members, _ = trip
     largest = Decimal(format_units(MAX_UNITS))
@@ -522,7 +599,7 @@ def test_balance_overflow_rolls_back_ledger_version_and_idempotency(
         group_id, SettlementCommand(members[0], members[1], largest), "largest"
     )
     before = balance_service.group_balances(group_id)
-    with pytest.raises(BusinessRuleError, match="storage capacity"):
+    with pytest.raises(BusinessRuleError, match="signed 64-bit integer capacity"):
         settlement_service.create(
             group_id, SettlementCommand(members[0], members[1], Decimal("0.1")), "overflow"
         )

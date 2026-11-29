@@ -3,6 +3,7 @@
 import json
 from copy import deepcopy
 from hashlib import sha256
+from uuid import UUID
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -27,7 +28,7 @@ class IdempotencyRepository:
         self.session = session
 
     def replay(
-        self, group_id: int, operation: IdempotencyOperation, key: str | None, fingerprint: str
+        self, group_id: UUID, operation: IdempotencyOperation, key: str | None, fingerprint: str
     ) -> tuple[int, dict[str, object]] | None:
         if key is None:
             return None
@@ -46,7 +47,7 @@ class IdempotencyRepository:
 
     def store(
         self,
-        group_id: int,
+        group_id: UUID,
         operation: IdempotencyOperation,
         key: str | None,
         fingerprint: str,

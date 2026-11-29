@@ -6,6 +6,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal, localcontext
+from uuid import UUID
 
 from app.domain.enums import SplitType
 from app.domain.money import MAX_UNITS, parse_decimal, to_units
@@ -13,14 +14,14 @@ from app.domain.money import MAX_UNITS, parse_decimal, to_units
 
 @dataclass(frozen=True, slots=True)
 class SplitParticipant:
-    user_id: int
+    user_id: UUID
     amount: Decimal | None = None
     percentage: Decimal | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class Split:
-    user_id: int
+    user_id: UUID
     amount_units: int
 
 
@@ -37,12 +38,12 @@ class SplitStrategy(ABC):
     ) -> tuple[Split, ...]:
         """Validate shared inputs and enforce allocation invariants for every strategy."""
         if type(total_units) is not int or not 0 < total_units <= MAX_UNITS:
-            raise ValueError("Total minor units must be a positive SQLite integer.")
+            raise ValueError("Total minor units must be a positive 64-bit integer.")
         if not participants:
             raise ValueError("At least one participant is required.")
         user_ids = [participant.user_id for participant in participants]
-        if any(type(user_id) is not int or user_id <= 0 for user_id in user_ids):
-            raise ValueError("Participant user IDs must be positive integers.")
+        if any(not isinstance(user_id, UUID) for user_id in user_ids):
+            raise ValueError("Participant user IDs must be UUIDs.")
         if len(set(user_ids)) != len(user_ids):
             raise ValueError("Participant user IDs must be unique.")
         ordered = tuple(sorted(participants, key=lambda participant: participant.user_id))

@@ -1,16 +1,18 @@
 """The demo uses real services, can resume, and preserves unrelated data."""
 
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
+from uuid import UUID
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import URL, Engine, func, select
+from sqlalchemy import Engine, func, select
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.database import create_db_engine
+from app.database import Base, create_db_engine
 from app.domain import money
 from app.domain.debts import Transfer
 from app.domain.enums import ExpenseStatus, SplitType
@@ -53,9 +55,9 @@ def test_seed_creates_the_complete_scenario_and_the_api_exposes_exact_balances(
         row.net_balance for row in result.balances
     ]
     assert client.get(f"/groups/{result.group_id}/simplify").json() == [
-        {"from_user_id": ravi.id, "to_user_id": kabir.id, "amount": "2200.3"},
-        {"from_user_id": asha.id, "to_user_id": meera.id, "amount": "600.3"},
-        {"from_user_id": asha.id, "to_user_id": kabir.id, "amount": "299.5"},
+        {"from_user_id": str(ravi.id), "to_user_id": str(kabir.id), "amount": "2200.3"},
+        {"from_user_id": str(asha.id), "to_user_id": str(meera.id), "amount": "600.3"},
+        {"from_user_id": str(asha.id), "to_user_id": str(kabir.id), "amount": "299.5"},
     ]
     balance_service.reconcile(result.group_id)
 
@@ -85,7 +87,7 @@ def test_interrupted_seed_resumes_without_duplicating_the_first_expense(
 
     def fail_second(
         service: ExpenseService,
-        group_id: int,
+        group_id: UUID,
         command: ExpenseCommand,
         idempotency_key: str | None = None,
     ) -> WriteResult:
@@ -191,8 +193,14 @@ def test_seed_uses_shared_precision_when_scale_changes(
     assert seed_demo(db_engine) == result
 
 
-def test_seed_cli_is_repeatable_and_uses_the_configured_database(tmp_path: Path) -> None:
-    database_url = URL.create("sqlite", database=str(tmp_path / "cli-seed.db"))
+def test_seed_cli_is_repeatable_and_uses_the_configured_database() -> None:
+    database_url = os.environ.get(
+        "TEST_DATABASE_URL",
+        "postgresql+psycopg://expense:expense@127.0.0.1:5432/expense_test",
+    )
+    setup_engine = create_db_engine(database_url)
+    Base.metadata.drop_all(bind=setup_engine)
+    setup_engine.dispose()
     environment = {**os.environ, "DATABASE_URL": str(database_url)}
 
     def run_seed() -> str:
@@ -209,9 +217,10 @@ def test_seed_cli_is_repeatable_and_uses_the_configured_database(tmp_path: Path)
 
     first = run_seed()
     assert run_seed() == first
-    assert "Group: Goa Trip Demo (id=1)" in first
+    group_id = re.search(r"Group: Goa Trip Demo \(id=([0-9a-f-]{36})\)", first)
+    assert group_id is not None and UUID(group_id.group(1)).version == 7
     assert "Ledger: expenses=3, settlements=1" in first
-    assert "Asha (user 1): -899.8 INR" in first
+    assert re.search(r"Asha \(user [0-9a-f-]{36}\): -899.8 INR", first)
     assert "Ledger reconciliation: passed" in first
     isolated = create_db_engine(database_url)
     try:

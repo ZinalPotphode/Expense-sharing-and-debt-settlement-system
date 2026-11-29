@@ -9,8 +9,8 @@ import streamlit as st
 
 def _select_known_group(selection_key: str, manual_key: str) -> None:
     selected: object = st.session_state.get(selection_key)
-    if isinstance(selected, int):
-        st.session_state[manual_key] = selected
+    if isinstance(selected, str):
+        st.session_state[manual_key] = ""
 
 
 def main() -> None:
@@ -34,60 +34,57 @@ def main() -> None:
     with ApiClient(base_url) as api:
         state = session_for(api.base_url)
         users_result = api.list_users()
-        refresh = st.sidebar.button("Quick Refresh", key=state.key("refresh"))
-        if refresh:
-            state.discovered_users.clear()
         if users_result.data is None:
             st.sidebar.error("Backend unavailable")
-        else:
-            st.sidebar.success("Connected")
+            show_error(users_result, "Could not load users")
+            return
+        st.sidebar.success("Connected")
+        groups_result = api.list_groups()
+        if groups_result.data is None:
             with st.sidebar:
-                for user in users_result.data:
-                    if user.id in state.discovered_users:
-                        continue
-                    balances = api.get_user_balances(user.id)
-                    if balances.data is None:
-                        show_error(balances, f"Could not discover groups for {user.name}")
-                    else:
-                        for balance in balances.data:
-                            state.known_groups.setdefault(
-                                balance.group_id, f"Group {balance.group_id}"
-                            )
-                        state.discovered_users.add(user.id)
+                show_error(groups_result, "Could not load known groups")
+        else:
+            state.known_groups.update((group.id, group.name) for group in groups_result.data)
 
         manual_key = state.key("group_id")
         selection_key = state.key("known_group")
         if state.pending_group_id is not None:
-            st.session_state[manual_key] = state.pending_group_id
+            st.session_state[selection_key] = state.pending_group_id
             state.pending_group_id = None
-        selected_id: object = st.session_state.get(manual_key, 1)
-        st.session_state[selection_key] = selected_id if selected_id in state.known_groups else None
+        selected_id = st.session_state.get(selection_key)
+        if not isinstance(selected_id, str) or selected_id not in state.known_groups:
+            selected_id = sorted(state.known_groups)[0] if state.known_groups else None
+            st.session_state[selection_key] = selected_id
         group_names = dict(state.known_groups)
-        st.sidebar.selectbox(
+        selected_group_id = st.sidebar.selectbox(
             "Known Groups",
             sorted(group_names),
             index=None,
-            format_func=lambda group_id: f"{group_names[group_id]} (ID {group_id})",
+            format_func=lambda group_id: f"{group_names[group_id]} ({group_id[:8]})",
             key=selection_key,
             on_change=_select_known_group,
             args=(selection_key, manual_key),
         )
-        group_id = st.sidebar.number_input("Group ID", min_value=1, value=1, step=1, key=manual_key)
-        if users_result.data is None:
-            show_error(users_result, "Could not load users")
-            return
-        group_result = api.get_group(group_id)
-        group = group_result.data
+        with st.sidebar.expander("Open by Group ID"):
+            manual_group_id = st.text_input("Group ID", key=manual_key)
+        group_id = manual_group_id.strip() or selected_group_id
+        group_result = api.get_group(group_id) if group_id else None
+        group = group_result.data if group_result is not None else None
         users = {user.id: user for user in users_result.data}
         if group is None:
-            show_error(group_result, "Could not load group")
+            if group_result is not None:
+                show_error(group_result, "Could not load group")
             st.info("Select another group, or create one in Users and Groups.")
         else:
             state.known_groups[group.id] = group.name
             users.update((member.id, member) for member in group.members)
             st.header(group.name)
             st.caption(f"Group {group.id} | {group.currency}")
-            if isinstance(group_result.body, dict) and "version" in group_result.body:
+            if (
+                group_result is not None
+                and isinstance(group_result.body, dict)
+                and "version" in group_result.body
+            ):
                 st.caption(f"Version: {group_result.body['version']}")
             st.text(
                 "Active members: "

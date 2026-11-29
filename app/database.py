@@ -1,46 +1,29 @@
-"""SQLite connections, sessions, schema initialization, and the database CLI."""
+"""PostgreSQL connections, sessions, schema initialization, and the database CLI."""
 
 from __future__ import annotations
 
 import argparse
 import os
-import sqlite3
 from collections.abc import Generator
-from contextlib import closing
 
-from sqlalchemy import URL, Engine, create_engine, event, make_url
-from sqlalchemy.engine import Connection
+from sqlalchemy import URL, Engine, create_engine, make_url
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
-from sqlalchemy.pool import ConnectionPoolEntry
 
-DATABASE_URL = os.environ.get("DATABASE_URL", "sqlite:///./expense_app.db")
+DATABASE_URL = os.environ.get(
+    "DATABASE_URL",
+    "postgresql+psycopg://expense:expense@127.0.0.1:5432/expense_app",
+)
 
 
 class Base(DeclarativeBase):
     """Shared metadata for all ORM models."""
 
 
-def _configure_sqlite(connection: sqlite3.Connection, _: ConnectionPoolEntry) -> None:
-    # SQLAlchemy owns BEGIN so reads, DDL, and savepoints share one transaction.
-    connection.isolation_level = None
-    with closing(connection.cursor()) as cursor:
-        cursor.execute("PRAGMA foreign_keys = ON")
-        cursor.execute("PRAGMA busy_timeout = 5000")
-
-
-def _begin_sqlite(connection: Connection) -> None:
-    connection.exec_driver_sql("BEGIN")
-
-
 def create_db_engine(database_url: str | URL = DATABASE_URL) -> Engine:
-    """Create an SQLite engine without opening a connection."""
-    if make_url(database_url).get_backend_name() != "sqlite":
-        raise ValueError("Only SQLite database URLs are supported.")
-
-    db_engine = create_engine(database_url, connect_args={"check_same_thread": False})
-    event.listen(db_engine, "connect", _configure_sqlite)
-    event.listen(db_engine, "begin", _begin_sqlite)
-    return db_engine
+    """Create a PostgreSQL engine without opening a connection."""
+    if make_url(database_url).get_backend_name() != "postgresql":
+        raise ValueError("Only PostgreSQL database URLs are supported.")
+    return create_engine(database_url, pool_pre_ping=True, pool_size=5, max_overflow=10)
 
 
 engine = create_db_engine()

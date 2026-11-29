@@ -19,7 +19,7 @@ SPLIT_TYPES: tuple[SplitType, ...] = ("EQUAL", "EXACT", "PERCENTAGE")
 
 
 def _create_expense(
-    api: ApiClient, group: Group, users: Mapping[int, User], state: ViewState
+    api: ApiClient, group: Group, users: Mapping[str, User], state: ViewState
 ) -> None:
     st.subheader("Add Expense")
     member_ids = [member.id for member in group.members]
@@ -87,7 +87,7 @@ def _create_expense(
             st.rerun()
 
 
-def _history(api: ApiClient, group: Group, users: Mapping[int, User], state: ViewState) -> None:
+def _history(api: ApiClient, group: Group, users: Mapping[str, User], state: ViewState) -> None:
     st.subheader("Expense History")
     history = api.list_expenses(group.id)
     if history.data is None:
@@ -127,7 +127,7 @@ def _history(api: ApiClient, group: Group, users: Mapping[int, User], state: Vie
                     st.rerun()
 
 
-def render(api: ApiClient, group: Group, users: Mapping[int, User], state: ViewState) -> None:
+def render(api: ApiClient, group: Group, users: Mapping[str, User], state: ViewState) -> None:
     _create_expense(api, group, users, state)
     created = state.last_results.get((group.id, "expense"))
     if created is not None:

@@ -1,7 +1,9 @@
 """Expense creation and atomic reversals, with strategy selection and replay."""
 
+import logging
 from collections import defaultdict
 from decimal import Decimal
+from uuid import UUID
 
 from sqlalchemy.orm import Session
 
@@ -17,6 +19,8 @@ from app.repositories.ledger import LedgerRepository
 from app.services.dtos import ExpenseCommand, ExpenseData, WriteResult, expense_data, response_body
 from app.services.transactions import TransactionRunner
 
+logger = logging.getLogger(__name__)
+
 
 def _percentage_text(value: Decimal) -> str:
     if value == 0:
@@ -25,7 +29,7 @@ def _percentage_text(value: Decimal) -> str:
     return text.rstrip("0").rstrip(".") if "." in text else text
 
 
-def _postings(payer_id: int, total_units: int, splits: tuple[Split, ...]) -> dict[int, int]:
+def _postings(payer_id: UUID, total_units: int, splits: tuple[Split, ...]) -> dict[UUID, int]:
     deltas = {payer_id: total_units}
     for split in splits:
         deltas[split.user_id] = deltas.get(split.user_id, 0) - split.amount_units
@@ -40,7 +44,7 @@ class ExpenseService:
         self.strategies = strategies if strategies is not None else SplitStrategyFactory()
 
     def create(
-        self, group_id: int, command: ExpenseCommand, idempotency_key: str | None = None
+        self, group_id: UUID, command: ExpenseCommand, idempotency_key: str | None = None
     ) -> WriteResult:
         validate_key(idempotency_key)
         try:
@@ -53,15 +57,15 @@ class ExpenseService:
             raise BusinessRuleError("Expense description exceeds 500 characters.")
         fingerprint = request_hash(
             {
-                "group_id": group_id,
-                "payer_id": command.payer_id,
+                "group_id": str(group_id),
+                "payer_id": str(command.payer_id),
                 "total_units": total,
                 "currency": command.currency,
                 "description": description,
                 "split_type": command.split_type,
                 "participants": [
                     {
-                        "user_id": participant.user_id,
+                        "user_id": str(participant.user_id),
                         "amount_units": to_units(participant.amount, allow_zero=True)
                         if participant.amount is not None
                         else None,
@@ -76,14 +80,14 @@ class ExpenseService:
             }
         )
 
-        def create_expense(session: Session) -> WriteResult:
+        def create_expense(session: Session) -> tuple[WriteResult, bool]:
             groups = GroupRepository(session)
             group = groups.get(group_id)
             idempotency = IdempotencyRepository(session)
             operation = IdempotencyOperation.EXPENSE_CREATE
             replay = idempotency.replay(group_id, operation, idempotency_key, fingerprint)
             if replay is not None:
-                return WriteResult(*replay)
+                return WriteResult(*replay), True
             if command.currency != group.currency:
                 raise BusinessRuleError("Expense currency must match the group currency.")
             groups.require_active_member(group_id, command.payer_id)
@@ -101,25 +105,31 @@ class ExpenseService:
                 expense_data(expense, ledger.expense_splits(expense.id), group.currency)
             )
             idempotency.store(group_id, operation, idempotency_key, fingerprint, 201, body)
-            return WriteResult(201, body)
+            return WriteResult(201, body), False
 
-        return self.transactions.run(create_expense)
+        result, replayed = self.transactions.run(create_expense)
+        logger.info(
+            "Expense %s",
+            "replayed" if replayed else "created",
+            extra={"group_id": str(group_id), "expense_id": str(result.body["id"])},
+        )
+        return result
 
-    def list(self, group_id: int) -> tuple[ExpenseData, ...]:
+    def list(self, group_id: UUID, limit: int = 50, offset: int = 0) -> tuple[ExpenseData, ...]:
         def read(session: Session) -> tuple[ExpenseData, ...]:
             group = GroupRepository(session).get(group_id)
             ledger = LedgerRepository(session)
-            splits_by_expense: dict[int, list[ExpenseSplit]] = defaultdict(list)
+            splits_by_expense: dict[UUID, list[ExpenseSplit]] = defaultdict(list)
             for split in ledger.splits(group_id):
                 splits_by_expense[split.expense_id].append(split)
             return tuple(
                 expense_data(expense, splits_by_expense[expense.id], group.currency)
-                for expense in ledger.expenses(group_id)
+                for expense in ledger.expenses(group_id, limit, offset)
             )
 
         return self.transactions.run(read)
 
-    def void(self, group_id: int, expense_id: int) -> ExpenseData:
+    def void(self, group_id: UUID, expense_id: UUID) -> ExpenseData:
         def void_expense(session: Session) -> ExpenseData:
             groups = GroupRepository(session)
             group = groups.get(group_id)
@@ -139,4 +149,9 @@ class ExpenseService:
             )
             return expense_data(expense, rows, group.currency)
 
-        return self.transactions.run(void_expense)
+        result = self.transactions.run(void_expense)
+        logger.info(
+            "Expense voided",
+            extra={"group_id": str(group_id), "expense_id": str(result.id)},
+        )
+        return result

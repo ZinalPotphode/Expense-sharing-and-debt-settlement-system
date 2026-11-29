@@ -2,7 +2,7 @@
 
 from dataclasses import replace
 from decimal import Decimal
-from typing import cast
+from uuid import UUID
 
 import pytest
 from sqlalchemy import Engine, delete, event, update
@@ -24,7 +24,7 @@ def test_reconciliation_handles_partial_payments_voids_and_retained_members(
     settlement_service: SettlementService,
     group_service: GroupService,
     balance_service: BalanceService,
-    trip: tuple[int, tuple[int, ...], int],
+    trip: tuple[UUID, tuple[UUID, ...], UUID],
     expense_command: ExpenseCommand,
 ) -> None:
     group_id, members, _ = trip
@@ -33,7 +33,7 @@ def test_reconciliation_handles_partial_payments_voids_and_retained_members(
     balance_service.reconcile(group_id)
     settlement_service.create(group_id, SettlementCommand(members[1], members[0], Decimal("10.0")))
     balance_service.reconcile(group_id)
-    expense_service.void(group_id, cast(int, original.body["id"]))
+    expense_service.void(group_id, UUID(str(original.body["id"])))
     balance_service.reconcile(group_id)
     assert [row.net_balance for row in balance_service.group_balances(group_id)] == [
         "-10.0",
@@ -49,7 +49,7 @@ def test_reconciliation_detects_cache_corruption_even_when_the_group_still_sums_
     expense_service: ExpenseService,
     balance_service: BalanceService,
     session_factory: sessionmaker[Session],
-    trip: tuple[int, tuple[int, ...], int],
+    trip: tuple[UUID, tuple[UUID, ...], UUID],
     expense_command: ExpenseCommand,
 ) -> None:
     group_id, members, _ = trip
@@ -70,7 +70,7 @@ def test_reconciliation_detects_cache_corruption_even_when_the_group_still_sums_
 def test_nonzero_sum_blocks_reading_or_simplifying_corrupted_balances(
     balance_service: BalanceService,
     session_factory: sessionmaker[Session],
-    trip: tuple[int, tuple[int, ...], int],
+    trip: tuple[UUID, tuple[UUID, ...], UUID],
 ) -> None:
     group_id, members, _ = trip
     with session_factory.begin() as session:
@@ -93,7 +93,7 @@ def test_nonzero_sum_blocks_reading_or_simplifying_corrupted_balances(
 def test_missing_balance_row_is_detected_even_if_it_was_zero(
     balance_service: BalanceService,
     session_factory: sessionmaker[Session],
-    trip: tuple[int, tuple[int, ...], int],
+    trip: tuple[UUID, tuple[UUID, ...], UUID],
 ) -> None:
     group_id, members, _ = trip
     with session_factory.begin() as session:
@@ -110,7 +110,7 @@ def test_reconciliation_detects_invalid_ledger_split_totals(
     expense_service: ExpenseService,
     balance_service: BalanceService,
     session_factory: sessionmaker[Session],
-    trip: tuple[int, tuple[int, ...], int],
+    trip: tuple[UUID, tuple[UUID, ...], UUID],
     expense_command: ExpenseCommand,
 ) -> None:
     result = expense_service.create(trip[0], expense_command)
@@ -128,7 +128,7 @@ def test_reconciliation_detects_split_members_outside_the_expense_group(
     expense_service: ExpenseService,
     balance_service: BalanceService,
     session_factory: sessionmaker[Session],
-    trip: tuple[int, tuple[int, ...], int],
+    trip: tuple[UUID, tuple[UUID, ...], UUID],
     expense_command: ExpenseCommand,
 ) -> None:
     result = expense_service.create(trip[0], expense_command)
@@ -146,14 +146,14 @@ def test_unknown_group_does_not_appear_to_reconcile_successfully(
     balance_service: BalanceService,
 ) -> None:
     with pytest.raises(NotFoundError):
-        balance_service.reconcile(999)
+        balance_service.reconcile(UUID(int=999))
 
 
 def test_balance_reads_and_planning_do_not_scan_ledger_tables(
     db_engine: Engine,
     expense_service: ExpenseService,
     balance_service: BalanceService,
-    trip: tuple[int, tuple[int, ...], int],
+    trip: tuple[UUID, tuple[UUID, ...], UUID],
     expense_command: ExpenseCommand,
 ) -> None:
     expense_service.create(trip[0], expense_command)
@@ -190,7 +190,7 @@ def test_services_support_scale_100_without_changing_transaction_or_ledger_logic
     expense_service: ExpenseService,
     balance_service: BalanceService,
     settlement_service: SettlementService,
-    trip: tuple[int, tuple[int, ...], int],
+    trip: tuple[UUID, tuple[UUID, ...], UUID],
     expense_command: ExpenseCommand,
 ) -> None:
     monkeypatch.setattr(money, "SCALE", 100)

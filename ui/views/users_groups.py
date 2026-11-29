@@ -8,7 +8,7 @@ from ui.api_client import ApiClient, Balance, Group, User
 from ui.views import ViewState, money_text, show_error, show_result, user_label
 
 
-def _users(api: ApiClient, users: Mapping[int, User], state: ViewState) -> None:
+def _users(api: ApiClient, users: Mapping[str, User], state: ViewState) -> None:
     st.subheader("Users")
     with st.form(state.key("user_form")):
         name = st.text_input("Name", key=state.key("user_name"))
@@ -69,7 +69,7 @@ def _users(api: ApiClient, users: Mapping[int, User], state: ViewState) -> None:
             )
 
 
-def _create_group(api: ApiClient, users: Mapping[int, User], state: ViewState) -> None:
+def _create_group(api: ApiClient, users: Mapping[str, User], state: ViewState) -> None:
     st.subheader("Create Group")
     with st.form(state.key("group_form")):
         name = st.text_input("Group Name", key=state.key("group_name"))
@@ -87,14 +87,13 @@ def _create_group(api: ApiClient, users: Mapping[int, User], state: ViewState) -
         if result.data is not None:
             state.known_groups[result.data.id] = result.data.name
             state.pending_group_id = result.data.id
-            state.discovered_users.clear()
             st.rerun()
     created = state.last_results.get((None, "group"))
     if created is not None:
         show_result(created, "Group Request Result")
 
 
-def _members(api: ApiClient, group: Group, users: Mapping[int, User], state: ViewState) -> None:
+def _members(api: ApiClient, group: Group, users: Mapping[str, User], state: ViewState) -> None:
     st.subheader("Manage Active Group Members")
     active_ids = [member.id for member in group.members]
     available_ids = sorted(set(users) - set(active_ids))
@@ -109,7 +108,6 @@ def _members(api: ApiClient, group: Group, users: Mapping[int, User], state: Vie
             added = api.add_member(group.id, add_id)
             state.last_results[(group.id, "member")] = added
             if added.ok:
-                state.discovered_users.clear()
                 st.rerun()
     else:
         st.caption("All users are active members of this group.")
@@ -124,7 +122,6 @@ def _members(api: ApiClient, group: Group, users: Mapping[int, User], state: Vie
             removed = api.remove_member(group.id, remove_id)
             state.last_results[(group.id, "member")] = removed
             if removed.ok:
-                state.discovered_users.clear()
                 st.rerun()
     result = state.last_results.get((group.id, "member"))
     if result is not None:
@@ -132,7 +129,7 @@ def _members(api: ApiClient, group: Group, users: Mapping[int, User], state: Vie
 
 
 def render(
-    api: ApiClient, group: Group | None, users: Mapping[int, User], state: ViewState
+    api: ApiClient, group: Group | None, users: Mapping[str, User], state: ViewState
 ) -> None:
     _users(api, users, state)
     _create_group(api, users, state)

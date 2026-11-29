@@ -3,7 +3,7 @@
 from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 
-from app.api.dependencies import Expenses, IdempotencyKey, PathId
+from app.api.dependencies import Expenses, IdempotencyKey, Page, PathId
 from app.api.schemas import ExpenseCreate, ExpenseResponse
 from app.services.dtos import ExpenseData
 
@@ -22,8 +22,8 @@ def create_expense(
 
 
 @router.get("", response_model=list[ExpenseResponse])
-def list_expenses(group_id: PathId, expenses: Expenses) -> tuple[ExpenseData, ...]:
-    return expenses.list(group_id)
+def list_expenses(group_id: PathId, expenses: Expenses, page: Page) -> tuple[ExpenseData, ...]:
+    return expenses.list(group_id, page.limit, page.offset)
 
 
 @router.post("/{expense_id}/void", response_model=ExpenseResponse)

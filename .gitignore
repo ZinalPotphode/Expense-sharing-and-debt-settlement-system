@@ -1,14 +1,54 @@
+# Poetry virtual environments (poetry.toml uses .venv/)
 .venv/
 venv/
+
+# Python bytecode
 __pycache__/
 *.py[cod]
+
+# pytest, Ruff, and mypy caches configured in pyproject.toml
 .pytest_cache/
 .ruff_cache/
 .mypy_cache/
+
+# Coverage reports
 .coverage
+.coverage.*
+coverage.xml
 htmlcov/
+
+# Legacy SQLite data and sidecars; app/database.py now uses PostgreSQL
 *.db
-*.db-journal
-*.db-shm
-*.db-wal
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+
+# Local environment variables and Streamlit secrets
 .env
+.env.*
+!.env.example
+!.env.sample
+!.env.template
+.streamlit/secrets.toml
+
+# Uvicorn and live-test log output
+*.log
+logs/
+
+# Editor and operating system files
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Project specific
+poetry.toml
+
+# Keep pyproject.toml, poetry.lock, poetry.toml, alembic.ini,
+# alembic/versions/, and .streamlit/config.toml in version control.

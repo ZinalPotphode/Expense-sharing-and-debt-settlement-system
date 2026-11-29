@@ -25,7 +25,7 @@ def parse_decimal(value: object) -> Decimal:
 
 
 def validate_amount(value: object, *, allow_zero: bool = False) -> Decimal:
-    """Validate sign, declared decimal places, and SQLite integer storage limits."""
+    """Validate sign, declared decimal places, and signed 64-bit storage limits."""
     amount = parse_decimal(value)
     places = decimal_places()
     exponent = amount.as_tuple().exponent
@@ -37,10 +37,10 @@ def validate_amount(value: object, *, allow_zero: bool = False) -> Decimal:
     if amount == 0:
         return Decimal(0)
     if amount > MAX_UNITS:
-        raise ValueError("Amount exceeds SQLite integer storage capacity.")
+        raise ValueError("Amount exceeds signed 64-bit integer capacity.")
     with localcontext(prec=len(str(MAX_UNITS)) + places + 1):
         if amount * SCALE > MAX_UNITS:
-            raise ValueError("Amount exceeds SQLite integer storage capacity.")
+            raise ValueError("Amount exceeds signed 64-bit integer capacity.")
     return amount
 
 

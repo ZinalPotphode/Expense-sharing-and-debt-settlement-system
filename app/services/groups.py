@@ -2,6 +2,7 @@
 
 import re
 from collections.abc import Sequence
+from uuid import UUID
 
 from sqlalchemy.orm import Session
 
@@ -17,7 +18,7 @@ class GroupService:
     def __init__(self, transactions: TransactionRunner) -> None:
         self.transactions = transactions
 
-    def create(self, name: str, member_ids: Sequence[int], currency: str = "INR") -> GroupData:
+    def create(self, name: str, member_ids: Sequence[UUID], currency: str = "INR") -> GroupData:
         name = name.strip()
         if not 1 <= len(name) <= 100:
             raise BusinessRuleError("Group name must contain 1 to 100 characters.")
@@ -38,7 +39,7 @@ class GroupService:
 
         return self.transactions.run(create_group)
 
-    def get(self, group_id: int) -> GroupData:
+    def get(self, group_id: UUID) -> GroupData:
         def read(session: Session) -> GroupData:
             groups = GroupRepository(session)
             group = groups.get(group_id)
@@ -48,7 +49,16 @@ class GroupService:
 
         return self.transactions.run(read)
 
-    def add_member(self, group_id: int, user_id: int) -> GroupData:
+    def list(self, limit: int = 50, offset: int = 0) -> tuple[GroupData, ...]:
+        def read(session: Session) -> tuple[GroupData, ...]:
+            groups = GroupRepository(session)
+            rows = groups.list_groups(limit, offset)
+            members = groups.active_members_by_group([group.id for group in rows])
+            return tuple(group_data(group, members[group.id]) for group in rows)
+
+        return self.transactions.run(read)
+
+    def add_member(self, group_id: UUID, user_id: UUID) -> GroupData:
         def add(session: Session) -> GroupData:
             groups = GroupRepository(session)
             balances = BalanceRepository(session)
@@ -71,7 +81,7 @@ class GroupService:
 
         return self.transactions.run(add)
 
-    def remove_member(self, group_id: int, user_id: int) -> GroupData:
+    def remove_member(self, group_id: UUID, user_id: UUID) -> GroupData:
         def remove(session: Session) -> GroupData:
             groups = GroupRepository(session)
             group = groups.get(group_id)

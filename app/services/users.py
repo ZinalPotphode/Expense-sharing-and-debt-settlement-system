@@ -1,5 +1,7 @@
 """User registration and detached user reads."""
 
+from uuid import UUID
+
 from email_validator import EmailNotValidError, validate_email
 from sqlalchemy.orm import Session
 
@@ -27,13 +29,13 @@ class UserService:
             lambda session: user_data(UserRepository(session).create(name, email))
         )
 
-    def get(self, user_id: int) -> UserData:
+    def get(self, user_id: UUID) -> UserData:
         return self.transactions.run(
             lambda session: user_data(UserRepository(session).get(user_id))
         )
 
-    def list(self) -> tuple[UserData, ...]:
+    def list(self, limit: int = 50, offset: int = 0) -> tuple[UserData, ...]:
         def read(session: Session) -> tuple[UserData, ...]:
-            return tuple(user_data(user) for user in UserRepository(session).list())
+            return tuple(user_data(user) for user in UserRepository(session).list(limit, offset))
 
         return self.transactions.run(read)

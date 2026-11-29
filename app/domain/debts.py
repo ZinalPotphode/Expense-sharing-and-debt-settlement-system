@@ -4,20 +4,21 @@ from collections import defaultdict, deque
 from collections.abc import Mapping
 from dataclasses import dataclass
 from heapq import heapify, heappop, heappush
+from uuid import UUID
 
 from app.domain.money import MAX_UNITS
 
 
 @dataclass(frozen=True, slots=True)
 class Transfer:
-    from_user_id: int
-    to_user_id: int
+    from_user_id: UUID
+    to_user_id: UUID
     amount_units: int
 
 
-def _settle_exact_pairs(remaining: dict[int, int]) -> list[Transfer]:
+def _settle_exact_pairs(remaining: dict[UUID, int]) -> list[Transfer]:
     """Match opposite amounts in O(N), using the working copy's ascending ID order."""
-    creditors_by_amount: dict[int, deque[int]] = defaultdict(deque)
+    creditors_by_amount: dict[int, deque[UUID]] = defaultdict(deque)
     for user_id, balance in remaining.items():
         if balance > 0:
             creditors_by_amount[balance].append(user_id)
@@ -35,7 +36,7 @@ def _settle_exact_pairs(remaining: dict[int, int]) -> list[Transfer]:
     return transfers
 
 
-def simplify_balances(balances: Mapping[int, int]) -> tuple[Transfer, ...]:
+def simplify_balances(balances: Mapping[UUID, int]) -> tuple[Transfer, ...]:
     """Clear zero-sum integer balances without modifying the supplied mapping.
 
     Positive balances are owed to users; negative balances are owed by users.
@@ -47,10 +48,10 @@ def simplify_balances(balances: Mapping[int, int]) -> tuple[Transfer, ...]:
     Global transfer optimality is not guaranteed.
     """
     for user_id, balance in balances.items():
-        if type(user_id) is not int or user_id <= 0:
-            raise ValueError("Balance user IDs must be positive integers.")
+        if not isinstance(user_id, UUID):
+            raise ValueError("Balance user IDs must be UUIDs.")
         if type(balance) is not int or not -MAX_UNITS - 1 <= balance <= MAX_UNITS:
-            raise ValueError("Balances must be signed SQLite integers.")
+            raise ValueError("Balances must be signed 64-bit integers.")
     if sum(balances.values()) != 0:
         raise ValueError("Group balances must sum to zero.")
 

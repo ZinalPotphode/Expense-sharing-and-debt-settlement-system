@@ -1,4 +1,4 @@
-"""Validation at the HTTP boundary, including inputs that must never reach SQLite."""
+"""Validation at the HTTP boundary, including inputs that must never reach PostgreSQL."""
 
 import json
 from typing import cast
@@ -6,15 +6,13 @@ from typing import cast
 import pytest
 from fastapi.testclient import TestClient
 
-from app.domain.money import MAX_UNITS
-
 
 @pytest.mark.parametrize(
     "amount", ["0", "-0.1", "0.01", "1.00", "10.50", "NaN", "Infinity", True, None]
 )
 def test_invalid_expense_money_returns_422_without_a_ledger_write(
     client: TestClient,
-    api_trip: tuple[int, tuple[int, ...], int],
+    api_trip: tuple[str, tuple[str, ...], str],
     api_expense: dict[str, object],
     amount: object,
 ) -> None:
@@ -31,7 +29,7 @@ def test_invalid_expense_money_returns_422_without_a_ledger_write(
 @pytest.mark.parametrize("raw_amount", ["100.5", "100.0", "NaN", "Infinity"])
 def test_unquoted_fractional_or_nonfinite_json_money_is_rejected(
     client: TestClient,
-    api_trip: tuple[int, tuple[int, ...], int],
+    api_trip: tuple[str, tuple[str, ...], str],
     api_expense: dict[str, object],
     raw_amount: str,
 ) -> None:
@@ -46,16 +44,18 @@ def test_unquoted_fractional_or_nonfinite_json_money_is_rejected(
 
 
 def test_whole_json_integer_amounts_are_accepted(
-    client: TestClient, api_trip: tuple[int, tuple[int, ...], int], api_expense: dict[str, object]
+    client: TestClient,
+    api_trip: tuple[str, tuple[str, ...], str],
+    api_expense: dict[str, object],
 ) -> None:
     response = client.post(f"/groups/{api_trip[0]}/expenses", json={**api_expense, "amount": 100})
     assert response.status_code == 201 and response.json()["amount"] == "100.0"
 
 
-@pytest.mark.parametrize("identifier", [0, -1, True, "1", MAX_UNITS + 1])
-def test_payload_ids_require_positive_bounded_integers(
+@pytest.mark.parametrize("identifier", [0, -1, True, "1", "not-a-uuid"])
+def test_payload_ids_require_valid_uuids(
     client: TestClient,
-    api_trip: tuple[int, tuple[int, ...], int],
+    api_trip: tuple[str, tuple[str, ...], str],
     api_expense: dict[str, object],
     identifier: object,
 ) -> None:
@@ -69,7 +69,10 @@ def test_payload_ids_require_positive_bounded_integers(
     )
 
 
-@pytest.mark.parametrize("identifier", ["0", "-1", "not-an-id", str(MAX_UNITS + 1)])
+@pytest.mark.parametrize(
+    "identifier",
+    ["0", "-1", "not-an-id", "00000000-0000-7000-8000-0000000000zz"],
+)
 def test_path_ids_are_parsed_then_checked(client: TestClient, identifier: str) -> None:
     response = client.get(f"/users/{identifier}")
     assert response.status_code == 422
@@ -102,13 +105,15 @@ def test_duplicate_email_is_an_http_conflict(client: TestClient) -> None:
         {"currency": "inr"},
         {"currency": "INRR"},
         {"member_ids": []},
-        {"member_ids": [1, 1]},
+        {"member_ids": ["00000000-0000-7000-8000-000000000001"] * 2},
         {"member_ids": [True]},
         {"extra": "field"},
     ],
 )
 def test_invalid_group_schemas_are_rejected(
-    client: TestClient, api_trip: tuple[int, tuple[int, ...], int], change: dict[str, object]
+    client: TestClient,
+    api_trip: tuple[str, tuple[str, ...], str],
+    change: dict[str, object],
 ) -> None:
     payload: dict[str, object] = {"name": "Trip", "member_ids": list(api_trip[1])}
     assert client.post("/groups", json={**payload, **change}).status_code == 422
@@ -119,7 +124,7 @@ def test_invalid_group_schemas_are_rejected(
 )
 def test_invalid_expense_shapes_are_rejected(
     client: TestClient,
-    api_trip: tuple[int, tuple[int, ...], int],
+    api_trip: tuple[str, tuple[str, ...], str],
     api_expense: dict[str, object],
     change: dict[str, object],
 ) -> None:
@@ -130,7 +135,9 @@ def test_invalid_expense_shapes_are_rejected(
 
 
 def test_duplicate_participants_and_unknown_nested_fields_are_rejected(
-    client: TestClient, api_trip: tuple[int, tuple[int, ...], int], api_expense: dict[str, object]
+    client: TestClient,
+    api_trip: tuple[str, tuple[str, ...], str],
+    api_expense: dict[str, object],
 ) -> None:
     group_id, members, _ = api_trip
     for participants in (
@@ -158,7 +165,7 @@ def test_duplicate_participants_and_unknown_nested_fields_are_rejected(
 )
 def test_strategy_specific_participant_fields_are_checked_by_pydantic(
     client: TestClient,
-    api_trip: tuple[int, tuple[int, ...], int],
+    api_trip: tuple[str, tuple[str, ...], str],
     api_expense: dict[str, object],
     split_type: str,
     values: dict[str, object],
@@ -177,7 +184,7 @@ def test_strategy_specific_participant_fields_are_checked_by_pydantic(
 @pytest.mark.parametrize("amount", ["-0.1", "0.01", "1.00"])
 def test_exact_split_amounts_use_the_shared_precision_validator(
     client: TestClient,
-    api_trip: tuple[int, tuple[int, ...], int],
+    api_trip: tuple[str, tuple[str, ...], str],
     api_expense: dict[str, object],
     amount: str,
 ) -> None:
@@ -194,7 +201,9 @@ def test_exact_split_amounts_use_the_shared_precision_validator(
 
 
 def test_zero_exact_shares_are_accepted_and_sum_mismatch_is_a_business_error(
-    client: TestClient, api_trip: tuple[int, tuple[int, ...], int], api_expense: dict[str, object]
+    client: TestClient,
+    api_trip: tuple[str, tuple[str, ...], str],
+    api_expense: dict[str, object],
 ) -> None:
     group_id, members, _ = api_trip
     payload = {
@@ -214,7 +223,7 @@ def test_zero_exact_shares_are_accepted_and_sum_mismatch_is_a_business_error(
 @pytest.mark.parametrize("percentage", ["-0.1", "100.1", "NaN"])
 def test_percentage_bounds_are_validated_in_the_schema(
     client: TestClient,
-    api_trip: tuple[int, tuple[int, ...], int],
+    api_trip: tuple[str, tuple[str, ...], str],
     api_expense: dict[str, object],
     percentage: str,
 ) -> None:
@@ -230,7 +239,9 @@ def test_percentage_bounds_are_validated_in_the_schema(
 
 
 def test_percentage_precision_is_independent_of_money_and_wrong_sum_returns_400(
-    client: TestClient, api_trip: tuple[int, tuple[int, ...], int], api_expense: dict[str, object]
+    client: TestClient,
+    api_trip: tuple[str, tuple[str, ...], str],
+    api_expense: dict[str, object],
 ) -> None:
     payload = {
         **api_expense,
@@ -253,7 +264,7 @@ def test_percentage_precision_is_independent_of_money_and_wrong_sum_returns_400(
 @pytest.mark.parametrize(("key", "expected"), [("", 422), ("x" * 256, 422), ("   ", 400)])
 def test_idempotency_header_validation(
     client: TestClient,
-    api_trip: tuple[int, tuple[int, ...], int],
+    api_trip: tuple[str, tuple[str, ...], str],
     api_expense: dict[str, object],
     key: str,
     expected: int,
@@ -266,7 +277,7 @@ def test_idempotency_header_validation(
 
 @pytest.mark.parametrize("amount", ["0", "-1", "1.00", "NaN"])
 def test_settlement_amounts_are_validated_before_the_service(
-    client: TestClient, api_trip: tuple[int, tuple[int, ...], int], amount: str
+    client: TestClient, api_trip: tuple[str, tuple[str, ...], str], amount: str
 ) -> None:
     group_id, members, _ = api_trip
     response = client.post(
@@ -277,7 +288,7 @@ def test_settlement_amounts_are_validated_before_the_service(
 
 
 def test_self_payment_is_a_schema_error(
-    client: TestClient, api_trip: tuple[int, tuple[int, ...], int]
+    client: TestClient, api_trip: tuple[str, tuple[str, ...], str]
 ) -> None:
     response = client.post(
         f"/groups/{api_trip[0]}/settlements",

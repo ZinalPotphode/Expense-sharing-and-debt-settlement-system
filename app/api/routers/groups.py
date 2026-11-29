@@ -2,7 +2,7 @@
 
 from fastapi import APIRouter, Response
 
-from app.api.dependencies import Groups, PathId
+from app.api.dependencies import Groups, Page, PathId
 from app.api.schemas import GroupCreate, GroupResponse, MemberCreate
 from app.services.dtos import GroupData
 
@@ -12,6 +12,11 @@ router = APIRouter(prefix="/groups", tags=["Groups"])
 @router.post("", response_model=GroupResponse, status_code=201)
 def create_group(payload: GroupCreate, groups: Groups) -> GroupData:
     return groups.create(payload.name, payload.member_ids, payload.currency)
+
+
+@router.get("", response_model=list[GroupResponse])
+def list_groups(groups: Groups, page: Page) -> tuple[GroupData, ...]:
+    return groups.list(page.limit, page.offset)
 
 
 @router.get("/{group_id}", response_model=GroupResponse)

@@ -1,13 +1,13 @@
 """Ledger inserts and queries; the only expense update is its void transition."""
 
 from collections.abc import Sequence
+from uuid import UUID
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.domain.enums import ExpenseStatus, SplitType
 from app.domain.errors import BusinessRuleError, NotFoundError
-from app.domain.money import MAX_UNITS
 from app.domain.splits import Split
 from app.models import Expense, ExpenseSplit, Settlement, utc_now
 
@@ -18,8 +18,8 @@ class LedgerRepository:
 
     def create_expense(
         self,
-        group_id: int,
-        payer_id: int,
+        group_id: UUID,
+        payer_id: UUID,
         total_units: int,
         split_type: SplitType,
         description: str,
@@ -43,9 +43,9 @@ class LedgerRepository:
         self.session.flush()
         return expense
 
-    def expense(self, group_id: int, expense_id: int) -> Expense:
-        if type(expense_id) is not int or not 0 < expense_id <= MAX_UNITS:
-            raise BusinessRuleError("Expense ID must be a positive SQLite integer.")
+    def expense(self, group_id: UUID, expense_id: UUID) -> Expense:
+        if not isinstance(expense_id, UUID):
+            raise BusinessRuleError("Expense ID must be a UUID.")
         expense = self.session.scalar(
             select(Expense).where(Expense.group_id == group_id, Expense.id == expense_id)
         )
@@ -53,14 +53,13 @@ class LedgerRepository:
             raise NotFoundError(f"Expense {expense_id} was not found in group {group_id}.")
         return expense
 
-    def expenses(self, group_id: int) -> list[Expense]:
-        return list(
-            self.session.scalars(
-                select(Expense).where(Expense.group_id == group_id).order_by(Expense.id)
-            )
-        )
+    def expenses(self, group_id: UUID, limit: int | None = None, offset: int = 0) -> list[Expense]:
+        statement = select(Expense).where(Expense.group_id == group_id).order_by(Expense.id)
+        if limit is not None:
+            statement = statement.limit(limit).offset(offset)
+        return list(self.session.scalars(statement))
 
-    def splits(self, group_id: int) -> list[ExpenseSplit]:
+    def splits(self, group_id: UUID) -> list[ExpenseSplit]:
         return list(
             self.session.scalars(
                 select(ExpenseSplit)
@@ -70,7 +69,7 @@ class LedgerRepository:
             )
         )
 
-    def expense_splits(self, expense_id: int) -> list[ExpenseSplit]:
+    def expense_splits(self, expense_id: UUID) -> list[ExpenseSplit]:
         return list(
             self.session.scalars(
                 select(ExpenseSplit)
@@ -85,7 +84,7 @@ class LedgerRepository:
         self.session.flush()
 
     def create_settlement(
-        self, group_id: int, from_user_id: int, to_user_id: int, amount_units: int
+        self, group_id: UUID, from_user_id: UUID, to_user_id: UUID, amount_units: int
     ) -> Settlement:
         settlement = Settlement(
             group_id=group_id,
@@ -97,9 +96,12 @@ class LedgerRepository:
         self.session.flush()
         return settlement
 
-    def settlements(self, group_id: int) -> list[Settlement]:
-        return list(
-            self.session.scalars(
-                select(Settlement).where(Settlement.group_id == group_id).order_by(Settlement.id)
-            )
+    def settlements(
+        self, group_id: UUID, limit: int | None = None, offset: int = 0
+    ) -> list[Settlement]:
+        statement = (
+            select(Settlement).where(Settlement.group_id == group_id).order_by(Settlement.id)
         )
+        if limit is not None:
+            statement = statement.limit(limit).offset(offset)
+        return list(self.session.scalars(statement))

@@ -1,6 +1,7 @@
 """HTTP translation for transactional failures, idempotency, and ledger reversal."""
 
 from collections.abc import Mapping
+from uuid import UUID
 
 import pytest
 from fastapi import FastAPI
@@ -19,7 +20,7 @@ from app.services.balances import BalanceService
 def test_nonzero_removal_double_void_and_idempotent_replay_preserve_accounting(
     client: TestClient,
     balance_service: BalanceService,
-    api_trip: tuple[int, tuple[int, ...], int],
+    api_trip: tuple[str, tuple[str, ...], str],
     api_expense: dict[str, object],
 ) -> None:
     group_id, members, _ = api_trip
@@ -28,7 +29,7 @@ def test_nonzero_removal_double_void_and_idempotent_replay_preserve_accounting(
     first = client.post(path, json=api_expense, headers=headers)
     assert first.status_code == 201
     second = client.post(path, json=api_expense, headers=headers)
-    assert second.status_code == 201 and second.content == first.content
+    assert second.status_code == 201 and second.json() == first.json()
     assert client.get(path).json()[0] == first.json()
     assert client.delete(f"/groups/{group_id}/members/{members[1]}").status_code == 409
     assert (
@@ -45,17 +46,19 @@ def test_nonzero_removal_double_void_and_idempotent_replay_preserve_accounting(
     assert client.post(f"{path}/{expense_id}/void").status_code == 409
     assert client.delete(f"/groups/{group_id}/members/{members[1]}").status_code == 204
     replay = client.post(path, json=api_expense, headers=headers)
-    assert replay.status_code == 201 and replay.content == first.content
+    assert replay.status_code == 201 and replay.json() == first.json()
     assert client.get(path).json()[0]["status"] == "VOID"
     assert len(client.get(path).json()) == 1
     assert all(
         row["net_balance"] == "0.0" for row in client.get(f"/groups/{group_id}/balances").json()
     )
-    balance_service.reconcile(group_id)
+    balance_service.reconcile(UUID(group_id))
 
 
 def test_settlement_replay_is_identical_and_changed_amount_conflicts(
-    client: TestClient, balance_service: BalanceService, api_trip: tuple[int, tuple[int, ...], int]
+    client: TestClient,
+    balance_service: BalanceService,
+    api_trip: tuple[str, tuple[str, ...], str],
 ) -> None:
     group_id, members, _ = api_trip
     path = f"/groups/{group_id}/settlements"
@@ -64,23 +67,23 @@ def test_settlement_replay_is_identical_and_changed_amount_conflicts(
     first = client.post(path, json=payload, headers=headers)
     assert first.status_code == 201
     replay = client.post(path, json=payload, headers=headers)
-    assert replay.status_code == 201 and replay.content == first.content
+    assert replay.status_code == 201 and replay.json() == first.json()
     assert client.get(path).json()[0] == first.json()
     assert client.post(path, json={**payload, "amount": "2.0"}, headers=headers).status_code == 409
     assert len(client.get(path).json()) == 1
-    balance_service.reconcile(group_id)
+    balance_service.reconcile(UUID(group_id))
 
 
 @pytest.mark.parametrize(
     "path",
     [
-        "/users/99999",
-        "/users/99999/balances",
-        "/groups/99999",
-        "/groups/99999/expenses",
-        "/groups/99999/balances",
-        "/groups/99999/simplify",
-        "/groups/99999/settlements",
+        "/users/00000000-0000-7000-8000-000000000099",
+        "/users/00000000-0000-7000-8000-000000000099/balances",
+        "/groups/00000000-0000-7000-8000-000000000099",
+        "/groups/00000000-0000-7000-8000-000000000099/expenses",
+        "/groups/00000000-0000-7000-8000-000000000099/balances",
+        "/groups/00000000-0000-7000-8000-000000000099/simplify",
+        "/groups/00000000-0000-7000-8000-000000000099/settlements",
     ],
 )
 def test_unknown_resources_return_404(client: TestClient, path: str) -> None:
@@ -89,10 +92,16 @@ def test_unknown_resources_return_404(client: TestClient, path: str) -> None:
 
 
 def test_unknown_members_and_cross_group_expenses_are_not_accepted(
-    client: TestClient, api_trip: tuple[int, tuple[int, ...], int], api_expense: dict[str, object]
+    client: TestClient,
+    api_trip: tuple[str, tuple[str, ...], str],
+    api_expense: dict[str, object],
 ) -> None:
     group_id, members, outsider = api_trip
-    assert client.post(f"/groups/{group_id}/members", json={"user_id": 99999}).status_code == 404
+    unknown_user_id = "00000000-0000-7000-8000-000000000099"
+    assert (
+        client.post(f"/groups/{group_id}/members", json={"user_id": unknown_user_id}).status_code
+        == 404
+    )
     assert (
         client.post(
             f"/groups/{group_id}/expenses", json={**api_expense, "payer_id": outsider}
@@ -119,12 +128,12 @@ def test_retry_exhaustion_is_409_and_leaves_no_partial_expense(
     monkeypatch: pytest.MonkeyPatch,
     client: TestClient,
     session_factory: sessionmaker[Session],
-    api_trip: tuple[int, tuple[int, ...], int],
+    api_trip: tuple[str, tuple[str, ...], str],
     api_expense: dict[str, object],
 ) -> None:
     attempts = 0
 
-    def conflict(repository: GroupRepository, group_id: int, expected_version: int) -> None:
+    def conflict(repository: GroupRepository, group_id: UUID, expected_version: int) -> None:
         nonlocal attempts
         attempts += 1
         raise VersionConflict("Injected conflict.")
@@ -145,10 +154,10 @@ def test_accounting_failure_returns_generic_500_and_rolls_back_flushed_rows(
     client: TestClient,
     balance_service: BalanceService,
     session_factory: sessionmaker[Session],
-    api_trip: tuple[int, tuple[int, ...], int],
+    api_trip: tuple[str, tuple[str, ...], str],
     api_expense: dict[str, object],
 ) -> None:
-    def fail(repository: BalanceRepository, group_id: int, deltas: Mapping[int, int]) -> None:
+    def fail(repository: BalanceRepository, group_id: UUID, deltas: Mapping[UUID, int]) -> None:
         raise InvariantError("Sensitive internal accounting details.")
 
     monkeypatch.setattr(BalanceRepository, "apply_deltas", fail)
@@ -163,7 +172,7 @@ def test_accounting_failure_returns_generic_500_and_rolls_back_flushed_rows(
         for model in (Expense, Settlement, IdempotencyRecord):
             assert session.scalar(select(func.count()).select_from(model)) == 0
         assert session.scalar(select(Group.version).where(Group.id == api_trip[0])) == 0
-    balance_service.reconcile(api_trip[0])
+    balance_service.reconcile(UUID(api_trip[0]))
 
 
 def test_unexpected_failures_return_json_without_exposing_exception_details(

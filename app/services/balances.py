@@ -1,6 +1,7 @@
 """Materialized balance reads, debt planning, and independent ledger reconciliation."""
 
 from collections import defaultdict
+from uuid import UUID
 
 from sqlalchemy.orm import Session
 
@@ -21,7 +22,7 @@ class BalanceService:
     def __init__(self, transactions: TransactionRunner) -> None:
         self.transactions = transactions
 
-    def group_balances(self, group_id: int) -> tuple[MemberBalanceData, ...]:
+    def group_balances(self, group_id: UUID) -> tuple[MemberBalanceData, ...]:
         def read(session: Session) -> tuple[MemberBalanceData, ...]:
             group = GroupRepository(session).get(group_id)
             balances = BalanceRepository(session)
@@ -34,7 +35,7 @@ class BalanceService:
 
         return self.transactions.run(read)
 
-    def user_balances(self, user_id: int) -> tuple[MemberBalanceData, ...]:
+    def user_balances(self, user_id: UUID) -> tuple[MemberBalanceData, ...]:
         def read(session: Session) -> tuple[MemberBalanceData, ...]:
             UserRepository(session).get(user_id)
             return tuple(
@@ -46,7 +47,7 @@ class BalanceService:
 
         return self.transactions.run(read)
 
-    def simplify(self, group_id: int) -> tuple[Transfer, ...]:
+    def simplify(self, group_id: UUID) -> tuple[Transfer, ...]:
         def plan(session: Session) -> tuple[Transfer, ...]:
             GroupRepository(session).get(group_id)
             try:
@@ -58,7 +59,7 @@ class BalanceService:
 
         return self.transactions.run(plan)
 
-    def reconcile(self, group_id: int) -> None:
+    def reconcile(self, group_id: UUID) -> None:
         """Recompute independently from ledger rows; raise on any materialized discrepancy."""
 
         def compare(session: Session) -> None:
@@ -67,7 +68,7 @@ class BalanceService:
             expected = {member.user_id: 0 for member, _ in groups.members(group_id)}
             actual = BalanceRepository(session).snapshot(group_id)
             ledger = LedgerRepository(session)
-            splits_by_expense: dict[int, list[ExpenseSplit]] = defaultdict(list)
+            splits_by_expense: dict[UUID, list[ExpenseSplit]] = defaultdict(list)
             for split in ledger.splits(group_id):
                 splits_by_expense[split.expense_id].append(split)
             for expense in ledger.expenses(group_id):

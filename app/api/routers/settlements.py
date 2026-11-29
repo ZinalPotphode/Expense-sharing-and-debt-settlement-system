@@ -3,7 +3,7 @@
 from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 
-from app.api.dependencies import IdempotencyKey, PathId, Settlements
+from app.api.dependencies import IdempotencyKey, Page, PathId, Settlements
 from app.api.schemas import SettlementCreate, SettlementResponse
 from app.services.dtos import SettlementData
 
@@ -22,5 +22,7 @@ def create_settlement(
 
 
 @router.get("", response_model=list[SettlementResponse])
-def list_settlements(group_id: PathId, settlements: Settlements) -> tuple[SettlementData, ...]:
-    return settlements.list(group_id)
+def list_settlements(
+    group_id: PathId, settlements: Settlements, page: Page
+) -> tuple[SettlementData, ...]:
+    return settlements.list(group_id, page.limit, page.offset)

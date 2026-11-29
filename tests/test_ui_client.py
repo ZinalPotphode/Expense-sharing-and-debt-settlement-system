@@ -19,40 +19,66 @@ from ui.api_client import (
 )
 
 TIMESTAMP = "2026-11-27T18:00:00+00:00"
-USER = {"id": 1, "name": "Asha", "email": "asha@example.com", "created_at": TIMESTAMP}
-GROUP = {"id": 7, "name": "Trip", "currency": "INR", "members": [USER], "created_at": TIMESTAMP}
+USER_ID_1 = "00000000-0000-7000-8000-000000000001"
+USER_ID_2 = "00000000-0000-7000-8000-000000000002"
+GROUP_ID = "00000000-0000-7000-8000-000000000007"
+GROUP_ID_2 = "00000000-0000-7000-8000-000000000008"
+EXPENSE_ID = "00000000-0000-7000-8000-000000000013"
+SETTLEMENT_ID = "00000000-0000-7000-8000-000000000017"
+USER = {"id": USER_ID_1, "name": "Asha", "email": "asha@example.com", "created_at": TIMESTAMP}
+GROUP = {
+    "id": GROUP_ID,
+    "name": "Trip",
+    "currency": "INR",
+    "members": [USER],
+    "created_at": TIMESTAMP,
+}
+HEALTH = {"status": "ok", "database": "ok"}
 EXPENSE = {
-    "id": 13,
-    "group_id": 7,
-    "payer_id": 1,
+    "id": EXPENSE_ID,
+    "group_id": GROUP_ID,
+    "payer_id": USER_ID_1,
     "description": "Lunch",
     "amount": "100.5",
     "currency": "INR",
     "split_type": "EQUAL",
     "status": "ACTIVE",
-    "splits": [{"user_id": 1, "amount": "50.3"}, {"user_id": 2, "amount": "50.2"}],
+    "splits": [
+        {"user_id": USER_ID_1, "amount": "50.3"},
+        {"user_id": USER_ID_2, "amount": "50.2"},
+    ],
     "created_at": TIMESTAMP,
     "voided_at": None,
 }
 VOID_EXPENSE = {**EXPENSE, "status": "VOID", "voided_at": TIMESTAMP}
 BALANCE = {
-    "group_id": 7,
-    "user_id": 2,
+    "group_id": GROUP_ID,
+    "user_id": USER_ID_2,
     "currency": "INR",
     "net_balance": "-50.2",
     "is_active": False,
 }
-TRANSFER = {"from_user_id": 2, "to_user_id": 1, "amount": "50.2"}
-SETTLEMENT = {"id": 17, "group_id": 7, **TRANSFER, "currency": "INR", "created_at": TIMESTAMP}
+TRANSFER = {"from_user_id": USER_ID_2, "to_user_id": USER_ID_1, "amount": "50.2"}
+SETTLEMENT = {
+    "id": SETTLEMENT_ID,
+    "group_id": GROUP_ID,
+    **TRANSFER,
+    "currency": "INR",
+    "created_at": TIMESTAMP,
+}
 EXPENSE_PAYLOAD: ExpensePayload = {
-    "payer_id": 1,
+    "payer_id": USER_ID_1,
     "amount": "100.5",
     "description": "Lunch",
     "currency": "INR",
     "split_type": "EQUAL",
-    "participants": [{"user_id": 1}, {"user_id": 2}],
+    "participants": [{"user_id": USER_ID_1}, {"user_id": USER_ID_2}],
 }
-SETTLEMENT_PAYLOAD: SettlementPayload = {"from_user_id": 2, "to_user_id": 1, "amount": "50.2"}
+SETTLEMENT_PAYLOAD: SettlementPayload = {
+    "from_user_id": USER_ID_2,
+    "to_user_id": USER_ID_1,
+    "amount": "50.2",
+}
 Operation = Callable[[ApiClient], ApiResult[object]]
 
 
@@ -68,57 +94,101 @@ Operation = Callable[[ApiClient], ApiResult[object]]
             201,
         ),
         (lambda api: api.list_users(), "GET", "/users", None, [USER], 200),
-        (lambda api: api.get_user(1), "GET", "/users/1", None, USER, 200),
+        (lambda api: api.health(), "GET", "/health", None, HEALTH, 200),
+        (lambda api: api.list_groups(), "GET", "/groups?limit=100&offset=0", None, [GROUP], 200),
+        (lambda api: api.get_user(USER_ID_1), "GET", f"/users/{USER_ID_1}", None, USER, 200),
         (
-            lambda api: api.create_group("Trip", (1,)),
+            lambda api: api.create_group("Trip", (USER_ID_1,)),
             "POST",
             "/groups",
-            {"name": "Trip", "currency": "INR", "member_ids": [1]},
+            {"name": "Trip", "currency": "INR", "member_ids": [USER_ID_1]},
             GROUP,
             201,
         ),
-        (lambda api: api.get_group(7), "GET", "/groups/7", None, GROUP, 200),
-        (lambda api: api.add_member(7, 1), "POST", "/groups/7/members", {"user_id": 1}, GROUP, 201),
-        (lambda api: api.remove_member(7, 2), "DELETE", "/groups/7/members/2", None, None, 204),
         (
-            lambda api: api.create_expense(7, EXPENSE_PAYLOAD),
+            lambda api: api.get_group(GROUP_ID),
+            "GET",
+            f"/groups/{GROUP_ID}",
+            None,
+            GROUP,
+            200,
+        ),
+        (
+            lambda api: api.add_member(GROUP_ID, USER_ID_1),
             "POST",
-            "/groups/7/expenses",
+            f"/groups/{GROUP_ID}/members",
+            {"user_id": USER_ID_1},
+            GROUP,
+            201,
+        ),
+        (
+            lambda api: api.remove_member(GROUP_ID, USER_ID_2),
+            "DELETE",
+            f"/groups/{GROUP_ID}/members/{USER_ID_2}",
+            None,
+            None,
+            204,
+        ),
+        (
+            lambda api: api.create_expense(GROUP_ID, EXPENSE_PAYLOAD),
+            "POST",
+            f"/groups/{GROUP_ID}/expenses",
             EXPENSE_PAYLOAD,
             EXPENSE,
             201,
         ),
         (
-            lambda api: api.list_expenses(7),
+            lambda api: api.list_expenses(GROUP_ID),
             "GET",
-            "/groups/7/expenses",
+            f"/groups/{GROUP_ID}/expenses",
             None,
             [EXPENSE, VOID_EXPENSE],
             200,
         ),
         (
-            lambda api: api.void_expense(7, 13),
+            lambda api: api.void_expense(GROUP_ID, EXPENSE_ID),
             "POST",
-            "/groups/7/expenses/13/void",
+            f"/groups/{GROUP_ID}/expenses/{EXPENSE_ID}/void",
             None,
             VOID_EXPENSE,
             200,
         ),
-        (lambda api: api.get_group_balances(7), "GET", "/groups/7/balances", None, [BALANCE], 200),
-        (lambda api: api.get_user_balances(2), "GET", "/users/2/balances", None, [BALANCE], 200),
-        (lambda api: api.simplify_group(7), "GET", "/groups/7/simplify", None, [TRANSFER], 200),
         (
-            lambda api: api.create_settlement(7, SETTLEMENT_PAYLOAD),
+            lambda api: api.get_group_balances(GROUP_ID),
+            "GET",
+            f"/groups/{GROUP_ID}/balances",
+            None,
+            [BALANCE],
+            200,
+        ),
+        (
+            lambda api: api.get_user_balances(USER_ID_2),
+            "GET",
+            f"/users/{USER_ID_2}/balances",
+            None,
+            [BALANCE],
+            200,
+        ),
+        (
+            lambda api: api.simplify_group(GROUP_ID),
+            "GET",
+            f"/groups/{GROUP_ID}/simplify",
+            None,
+            [TRANSFER],
+            200,
+        ),
+        (
+            lambda api: api.create_settlement(GROUP_ID, SETTLEMENT_PAYLOAD),
             "POST",
-            "/groups/7/settlements",
+            f"/groups/{GROUP_ID}/settlements",
             SETTLEMENT_PAYLOAD,
             SETTLEMENT,
             201,
         ),
         (
-            lambda api: api.list_settlements(7),
+            lambda api: api.list_settlements(GROUP_ID),
             "GET",
-            "/groups/7/settlements",
+            f"/groups/{GROUP_ID}/settlements",
             None,
             [SETTLEMENT],
             200,
@@ -127,6 +197,8 @@ Operation = Callable[[ApiClient], ApiResult[object]]
     ids=[
         "create-user",
         "list-users",
+        "health",
+        "list-groups",
         "get-user",
         "create-group",
         "get-group",
@@ -174,11 +246,20 @@ def test_endpoint_contracts(
 @pytest.mark.parametrize(
     ("split_type", "participants"),
     [
-        ("EQUAL", [{"user_id": 1}, {"user_id": 2}]),
-        ("EXACT", [{"user_id": 1, "amount": "0.0"}, {"user_id": 2, "amount": "10.00"}]),
+        ("EQUAL", [{"user_id": USER_ID_1}, {"user_id": USER_ID_2}]),
+        (
+            "EXACT",
+            [
+                {"user_id": USER_ID_1, "amount": "0.0"},
+                {"user_id": USER_ID_2, "amount": "10.00"},
+            ],
+        ),
         (
             "PERCENTAGE",
-            [{"user_id": 1, "percentage": "33.33"}, {"user_id": 2, "percentage": "66.67"}],
+            [
+                {"user_id": USER_ID_1, "percentage": "33.33"},
+                {"user_id": USER_ID_2, "percentage": "66.67"},
+            ],
         ),
     ],
 )
@@ -186,7 +267,7 @@ def test_expense_inputs_reach_backend_without_normalization(
     split_type: SplitType, participants: list[ParticipantPayload]
 ) -> None:
     payload: ExpensePayload = {
-        "payer_id": 1,
+        "payer_id": USER_ID_1,
         "amount": "10.00",
         "currency": "USD",
         "description": "  Keep original text  ",
@@ -200,7 +281,7 @@ def test_expense_inputs_reach_backend_without_normalization(
         return httpx.Response(422, json={"detail": "Money allows at most 1 decimal place."})
 
     with ApiClient(transport=httpx.MockTransport(handle)) as api:
-        result = api.create_expense(7, payload)
+        result = api.create_expense(GROUP_ID, payload)
     assert result.status_code == 422
     assert payload == original
 
@@ -221,10 +302,10 @@ def test_idempotency_headers_are_optional_and_unchanged(key: str | None, operati
     with ApiClient(transport=httpx.MockTransport(handle)) as api:
         result: ApiResult[object]
         if operation == "expense":
-            result = api.create_expense(7, EXPENSE_PAYLOAD, key)
+            result = api.create_expense(GROUP_ID, EXPENSE_PAYLOAD, key)
         else:
             result = api.create_settlement(
-                7, {**SETTLEMENT_PAYLOAD, "amount": "10.00", "currency": "USD"}, key
+                GROUP_ID, {**SETTLEMENT_PAYLOAD, "amount": "10.00", "currency": "USD"}, key
             )
     assert result.status_code == 409
     assert not result.ok
@@ -243,9 +324,9 @@ def test_replay_preserves_original_status_and_json_then_surfaces_conflict() -> N
         return httpx.Response(201, json=EXPENSE)
 
     with ApiClient(transport=httpx.MockTransport(handle)) as api:
-        created = api.create_expense(7, EXPENSE_PAYLOAD, "demo-key")
-        replay = api.create_expense(7, EXPENSE_PAYLOAD, "demo-key")
-        conflict = api.create_expense(7, {**EXPENSE_PAYLOAD, "amount": "101.0"}, "demo-key")
+        created = api.create_expense(GROUP_ID, EXPENSE_PAYLOAD, "demo-key")
+        replay = api.create_expense(GROUP_ID, EXPENSE_PAYLOAD, "demo-key")
+        conflict = api.create_expense(GROUP_ID, {**EXPENSE_PAYLOAD, "amount": "101.0"}, "demo-key")
     assert created.ok and replay.ok
     assert created.status_code == replay.status_code == 201
     assert created.body == replay.body == EXPENSE
@@ -260,7 +341,7 @@ def test_http_errors_keep_status_detail_and_original_json(status_code: int) -> N
     with ApiClient(
         transport=httpx.MockTransport(lambda request: httpx.Response(status_code, json=body))
     ) as api:
-        result = api.remove_member(7, 2)
+        result = api.remove_member(GROUP_ID, USER_ID_2)
     assert not result.ok and result.data is None
     assert result.status_code == status_code
     assert result.body == body
@@ -276,7 +357,7 @@ def test_validation_errors_include_each_field_path_and_message() -> None:
     with ApiClient(
         transport=httpx.MockTransport(lambda request: httpx.Response(422, json={"detail": issues}))
     ) as api:
-        result = api.create_expense(7, EXPENSE_PAYLOAD)
+        result = api.create_expense(GROUP_ID, EXPENSE_PAYLOAD)
     assert result.status_code == 422 and result.error is not None
     assert [issue.model_dump() for issue in result.error.issues] == issues
     assert result.error.message == (
@@ -291,7 +372,7 @@ def test_unknown_error_shapes_have_readable_fallback(body: object) -> None:
     with ApiClient(
         transport=httpx.MockTransport(lambda request: httpx.Response(500, json=body))
     ) as api:
-        result = api.get_group(7)
+        result = api.get_group(GROUP_ID)
     assert result.status_code == 500 and result.error is not None
     assert result.error.message == "Backend returned HTTP 500 Internal Server Error."
 
@@ -303,7 +384,7 @@ def test_non_json_http_errors_do_not_expose_html(status_code: int) -> None:
             lambda request: httpx.Response(status_code, text="<html>Proxy failure</html>")
         )
     ) as api:
-        result = api.list_expenses(7)
+        result = api.list_expenses(GROUP_ID)
     assert result.status_code == status_code and result.error is not None
     assert result.error.kind == "http"
     assert str(status_code) in result.error.message
@@ -315,9 +396,9 @@ def test_non_json_http_errors_do_not_expose_html(status_code: int) -> None:
     [
         (httpx.Response(200, text="not JSON"), "invalid_response"),
         (httpx.Response(200, content=b"\xff"), "invalid_response"),
-        (httpx.Response(200, json={"id": 1}), "invalid_response"),
+        (httpx.Response(200, json={"id": USER_ID_1}), "invalid_response"),
         (httpx.Response(200, json=None), "invalid_response"),
-        (httpx.Response(200, json=[{**USER, "id": "1"}]), "invalid_response"),
+        (httpx.Response(200, json=[{**USER, "id": 1}]), "invalid_response"),
         (httpx.Response(204), "invalid_response"),
         (httpx.Response(302, headers={"Location": "/users"}), "http"),
     ],
@@ -363,13 +444,107 @@ def test_transport_failures_are_displayable_and_writes_are_not_retried(
         raise error_type("Simulated transport failure", request=request)
 
     with ApiClient(transport=httpx.MockTransport(handle)) as api:
-        result = api.create_settlement(7, SETTLEMENT_PAYLOAD, "retry-key")
+        result = api.create_settlement(GROUP_ID, SETTLEMENT_PAYLOAD, "retry-key")
     assert not result.ok and result.status_code is None
     assert result.data is None and result.body is None
     assert result.error is not None and result.error.kind == kind
     assert calls == 1
     if kind == "timeout":
         assert "same Idempotency-Key" in result.error.message
+
+
+@pytest.mark.parametrize("failure", ["connect", "gateway"])
+def test_get_retries_transient_failures(monkeypatch: pytest.MonkeyPatch, failure: str) -> None:
+    calls = 0
+    delays: list[float] = []
+    monkeypatch.setattr("ui.api_client.time.sleep", delays.append)
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if calls == 1 and failure == "connect":
+            raise httpx.ConnectError("Temporary failure", request=request)
+        if calls == 1:
+            return httpx.Response(503, json={"detail": "Temporary failure."})
+        return httpx.Response(200, json=[USER])
+
+    with ApiClient(transport=httpx.MockTransport(handle), backoff_seconds=0.25) as api:
+        result = api.list_users()
+    assert result.ok and result.data is not None
+    assert [user.id for user in result.data] == [USER_ID_1]
+    assert calls == 2 and delays == [0.25]
+
+
+def test_get_retries_stop_at_max_retries(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = 0
+    delays: list[float] = []
+    monkeypatch.setattr("ui.api_client.time.sleep", delays.append)
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(503, json={"detail": "Temporary failure."})
+
+    with ApiClient(transport=httpx.MockTransport(handle)) as api:
+        result = api.list_users()
+    assert result.status_code == 503 and result.error is not None
+    assert calls == 3 and delays == [0.2, 0.4]
+
+
+@pytest.mark.parametrize("status_code", [400, 500])
+def test_get_does_not_retry_nontransient_statuses(status_code: int) -> None:
+    calls = 0
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(status_code, json={"detail": "Request failed."})
+
+    with ApiClient(transport=httpx.MockTransport(handle)) as api:
+        result = api.list_users()
+    assert result.status_code == status_code and result.error is not None
+    assert calls == 1
+
+
+def test_post_gateway_failure_is_not_retried_by_default() -> None:
+    calls = 0
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(503, json={"detail": "Temporary failure."})
+
+    with ApiClient(transport=httpx.MockTransport(handle)) as api:
+        result = api.create_expense(GROUP_ID, EXPENSE_PAYLOAD, "request-key")
+    assert result.status_code == 503 and result.error is not None
+    assert calls == 1
+
+
+def test_idempotent_post_retry_requires_opt_in_and_reuses_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = 0
+    delays: list[float] = []
+    monkeypatch.setattr("ui.api_client.time.sleep", delays.append)
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        assert request.headers["Idempotency-Key"] == "request-key"
+        if calls == 1:
+            raise httpx.ConnectError("Temporary failure", request=request)
+        return httpx.Response(201, json=EXPENSE)
+
+    with ApiClient(
+        transport=httpx.MockTransport(handle),
+        max_retries=1,
+        backoff_seconds=0.1,
+        retry_idempotent_writes=True,
+    ) as api:
+        result = api.create_expense(GROUP_ID, EXPENSE_PAYLOAD, "request-key")
+    assert result.ok and result.data is not None
+    assert result.data.id == EXPENSE_ID
+    assert calls == 2 and delays == [0.1]
 
 
 @pytest.mark.parametrize(
@@ -426,28 +601,36 @@ def test_invalid_header_text_is_an_error_result() -> None:
         pytest.fail("A non-ASCII header must be rejected before transport.")
 
     with ApiClient(transport=httpx.MockTransport(handle)) as api:
-        result = api.create_expense(7, EXPENSE_PAYLOAD, "key-\u00e9")
+        result = api.create_expense(GROUP_ID, EXPENSE_PAYLOAD, "key-\u00e9")
     assert result.error is not None and result.error.kind == "configuration"
     assert result.status_code is None
 
 
 def test_typed_data_keeps_money_currency_activity_and_plan_fields() -> None:
-    user_balances = [BALANCE, {**BALANCE, "group_id": 8, "currency": "USD", "net_balance": "75.0"}]
+    user_balances = [
+        BALANCE,
+        {
+            **BALANCE,
+            "group_id": GROUP_ID_2,
+            "currency": "USD",
+            "net_balance": "75.0",
+        },
+    ]
 
     def handle(request: httpx.Request) -> httpx.Response:
         responses = {
-            "/groups/7": GROUP,
-            "/groups/7/expenses": [VOID_EXPENSE],
-            "/users/2/balances": user_balances,
-            "/groups/7/simplify": [TRANSFER],
+            f"/groups/{GROUP_ID}": GROUP,
+            f"/groups/{GROUP_ID}/expenses": [VOID_EXPENSE],
+            f"/users/{USER_ID_2}/balances": user_balances,
+            f"/groups/{GROUP_ID}/simplify": [TRANSFER],
         }
         return httpx.Response(200, json=responses[request.url.path])
 
     with ApiClient(transport=httpx.MockTransport(handle)) as api:
-        group = api.get_group(7)
-        expenses = api.list_expenses(7)
-        balances = api.get_user_balances(2)
-        plan = api.simplify_group(7)
+        group = api.get_group(GROUP_ID)
+        expenses = api.list_expenses(GROUP_ID)
+        balances = api.get_user_balances(USER_ID_2)
+        plan = api.simplify_group(GROUP_ID)
     assert group.data is not None and group.data.members[0].name == "Asha"
     assert expenses.data is not None and expenses.data[0].amount == "100.5"
     assert expenses.data[0].status == "VOID" and expenses.data[0].voided_at == TIMESTAMP
@@ -461,12 +644,25 @@ def test_typed_data_keeps_money_currency_activity_and_plan_fields() -> None:
 
 def test_empty_plan_is_a_successful_read() -> None:
     def handle(request: httpx.Request) -> httpx.Response:
-        assert request.method == "GET" and request.url.path == "/groups/7/simplify"
+        assert request.method == "GET" and request.url.path == f"/groups/{GROUP_ID}/simplify"
         return httpx.Response(200, json=[])
 
     with ApiClient(transport=httpx.MockTransport(handle)) as api:
-        result = api.simplify_group(7)
+        result = api.simplify_group(GROUP_ID)
     assert result.ok and result.data == [] and result.body == []
+
+
+def test_list_groups_passes_requested_pagination() -> None:
+    def handle(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/groups"
+        assert request.url.params["limit"] == "7"
+        assert request.url.params["offset"] == "2"
+        return httpx.Response(200, json=[GROUP])
+
+    with ApiClient(transport=httpx.MockTransport(handle)) as api:
+        result = api.list_groups(limit=7, offset=2)
+    assert result.ok and result.data is not None
+    assert [group.id for group in result.data] == [GROUP_ID]
 
 
 def test_unexpected_json_numbers_are_parsed_as_decimal() -> None:
@@ -475,7 +671,7 @@ def test_unexpected_json_numbers_are_parsed_as_decimal() -> None:
             lambda request: httpx.Response(500, content=b'{"detail":"Failure","value":0.1}')
         )
     ) as api:
-        result = api.get_group(7)
+        result = api.get_group(GROUP_ID)
     assert result.body == {"detail": "Failure", "value": Decimal("0.1")}
 
 

@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from uuid import UUID
 
 from sqlalchemy import (
-    JSON,
+    BigInteger,
     Boolean,
     CheckConstraint,
     DateTime,
@@ -15,9 +16,11 @@ from sqlalchemy import (
     Integer,
     String,
     UniqueConstraint,
+    Uuid,
     text,
 )
 from sqlalchemy import Enum as SQLEnum
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.engine import Dialect
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.types import TypeDecorator
@@ -26,6 +29,7 @@ from app.database import Base as Base
 from app.domain.enums import ExpenseStatus as ExpenseStatus
 from app.domain.enums import IdempotencyOperation as IdempotencyOperation
 from app.domain.enums import SplitType as SplitType
+from app.domain.ids import new_uuid
 
 
 def utc_now() -> datetime:
@@ -33,9 +37,9 @@ def utc_now() -> datetime:
 
 
 class UTCDateTime(TypeDecorator[datetime]):
-    """Store UTC without an offset in SQLite and restore aware UTC on reads."""
+    """Store timezone-aware UTC timestamps and restore aware UTC on reads."""
 
-    impl = DateTime
+    impl = DateTime(timezone=True)
     cache_ok = True
 
     def process_bind_param(self, value: datetime | None, dialect: Dialect) -> datetime | None:
@@ -43,10 +47,10 @@ class UTCDateTime(TypeDecorator[datetime]):
             return None
         if value.tzinfo is None or value.utcoffset() is None:
             raise ValueError("Timestamps must be timezone-aware.")
-        return value.astimezone(UTC).replace(tzinfo=None)
+        return value.astimezone(UTC)
 
     def process_result_value(self, value: datetime | None, dialect: Dialect) -> datetime | None:
-        return value.replace(tzinfo=UTC) if value is not None else None
+        return value.astimezone(UTC) if value is not None else None
 
 
 class User(Base):
@@ -54,11 +58,12 @@ class User(Base):
     __table_args__ = (
         CheckConstraint("length(trim(name)) BETWEEN 1 AND 100", name="ck_users_name"),
         CheckConstraint("length(email) BETWEEN 3 AND 254", name="ck_users_email_length"),
+        Index("uq_users_email_lower", text("lower(email)"), unique=True),
     )
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=new_uuid)
     name: Mapped[str] = mapped_column(String(100))
-    email: Mapped[str] = mapped_column(String(254, collation="NOCASE"), unique=True)
+    email: Mapped[str] = mapped_column(String(254))
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)
 
 
@@ -66,11 +71,11 @@ class Group(Base):
     __tablename__ = "groups"
     __table_args__ = (
         CheckConstraint("length(trim(name)) BETWEEN 1 AND 100", name="ck_groups_name"),
-        CheckConstraint("currency GLOB '[A-Z][A-Z][A-Z]'", name="ck_groups_currency"),
-        CheckConstraint("typeof(version) = 'integer' AND version >= 0", name="ck_groups_version"),
+        CheckConstraint("currency ~ '^[A-Z]{3}$'", name="ck_groups_currency"),
+        CheckConstraint("version >= 0", name="ck_groups_version"),
     )
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=new_uuid)
     name: Mapped[str] = mapped_column(String(100))
     currency: Mapped[str] = mapped_column(String(3), default="INR", server_default=text("'INR'"))
     version: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))
@@ -80,12 +85,16 @@ class Group(Base):
 class GroupMember(Base):
     __tablename__ = "group_members"
 
-    group_id: Mapped[int] = mapped_column(ForeignKey("groups.id"), primary_key=True)
-    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    group_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("groups.id"), primary_key=True
+    )
+    user_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("users.id"), primary_key=True
+    )
     is_active: Mapped[bool] = mapped_column(
         Boolean(create_constraint=True, name="ck_group_members_is_active"),
         default=True,
-        server_default=text("1"),
+        server_default=text("true"),
     )
     joined_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)
 
@@ -98,9 +107,7 @@ class Expense(Base):
             ["group_members.group_id", "group_members.user_id"],
             name="fk_expenses_payer_membership",
         ),
-        CheckConstraint(
-            "typeof(total_units) = 'integer' AND total_units > 0", name="ck_expenses_total_units"
-        ),
+        CheckConstraint("total_units > 0", name="ck_expenses_total_units"),
         CheckConstraint(
             "(status = 'ACTIVE' AND voided_at IS NULL) OR "
             "(status = 'VOID' AND voided_at IS NOT NULL)",
@@ -110,11 +117,11 @@ class Expense(Base):
         Index("ix_expenses_group_id_id", "group_id", "id"),
     )
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    group_id: Mapped[int] = mapped_column(ForeignKey("groups.id"))
-    payer_id: Mapped[int] = mapped_column(Integer)
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=new_uuid)
+    group_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("groups.id"))
+    payer_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True))
     description: Mapped[str] = mapped_column(String(500), default="", server_default=text("''"))
-    total_units: Mapped[int] = mapped_column(Integer)
+    total_units: Mapped[int] = mapped_column(BigInteger)
     split_type: Mapped[SplitType] = mapped_column(
         SQLEnum(SplitType, native_enum=False, create_constraint=True, name="ck_expenses_split_type")
     )
@@ -133,14 +140,18 @@ class ExpenseSplit(Base):
     __tablename__ = "expense_splits"
     __table_args__ = (
         CheckConstraint(
-            "typeof(amount_units) = 'integer' AND amount_units >= 0",
+            "amount_units >= 0",
             name="ck_expense_splits_amount_units",
         ),
     )
 
-    expense_id: Mapped[int] = mapped_column(ForeignKey("expenses.id"), primary_key=True)
-    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), primary_key=True)
-    amount_units: Mapped[int] = mapped_column(Integer)
+    expense_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("expenses.id"), primary_key=True
+    )
+    user_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("users.id"), primary_key=True
+    )
+    amount_units: Mapped[int] = mapped_column(BigInteger)
 
 
 class GroupMemberBalance(Base):
@@ -151,13 +162,12 @@ class GroupMemberBalance(Base):
             ["group_members.group_id", "group_members.user_id"],
             name="fk_balances_membership",
         ),
-        CheckConstraint("typeof(net_balance) = 'integer'", name="ck_balances_integer"),
         Index("ix_group_member_balances_user_id", "user_id"),
     )
 
-    group_id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    user_id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    net_balance: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))
+    group_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+    user_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+    net_balance: Mapped[int] = mapped_column(BigInteger, default=0, server_default=text("0"))
 
 
 class Settlement(Base):
@@ -175,17 +185,17 @@ class Settlement(Base):
         ),
         CheckConstraint("from_user_id <> to_user_id", name="ck_settlements_different_users"),
         CheckConstraint(
-            "typeof(amount_units) = 'integer' AND amount_units > 0",
+            "amount_units > 0",
             name="ck_settlements_amount_units",
         ),
         Index("ix_settlements_group_id_id", "group_id", "id"),
     )
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    group_id: Mapped[int] = mapped_column(ForeignKey("groups.id"))
-    from_user_id: Mapped[int] = mapped_column(Integer)
-    to_user_id: Mapped[int] = mapped_column(Integer)
-    amount_units: Mapped[int] = mapped_column(Integer)
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=new_uuid)
+    group_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("groups.id"))
+    from_user_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True))
+    to_user_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True))
+    amount_units: Mapped[int] = mapped_column(BigInteger)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)
 
 
@@ -198,8 +208,8 @@ class IdempotencyRecord(Base):
         CheckConstraint("response_status BETWEEN 200 AND 299", name="ck_idempotency_success"),
     )
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    group_id: Mapped[int] = mapped_column(ForeignKey("groups.id"))
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=new_uuid)
+    group_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("groups.id"))
     operation: Mapped[IdempotencyOperation] = mapped_column(
         SQLEnum(
             IdempotencyOperation,
@@ -211,5 +221,5 @@ class IdempotencyRecord(Base):
     key: Mapped[str] = mapped_column(String(255))
     request_hash: Mapped[str] = mapped_column(String(64))
     response_status: Mapped[int] = mapped_column(Integer)
-    response_body: Mapped[dict[str, object]] = mapped_column(JSON(none_as_null=True))
+    response_body: Mapped[dict[str, object]] = mapped_column(JSONB(none_as_null=True))
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)

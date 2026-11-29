@@ -3,6 +3,7 @@
 import argparse
 from dataclasses import dataclass
 from decimal import Decimal
+from uuid import UUID
 
 from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session, sessionmaker
@@ -42,7 +43,7 @@ DEMO_MEMBERS = (
 
 @dataclass(frozen=True, slots=True)
 class DemoResult:
-    group_id: int
+    group_id: UUID
     users: tuple[UserData, ...]
     expenses: tuple[ExpenseData, ...]
     settlements: tuple[SettlementData, ...]
@@ -50,7 +51,7 @@ class DemoResult:
     transfers: tuple[Transfer, ...]
 
 
-def _bootstrap(session: Session) -> tuple[int, tuple[UserData, ...]]:
+def _bootstrap(session: Session) -> tuple[UUID, tuple[UserData, ...]]:
     """Find or create demo identities together so partial setup can be rolled back."""
     users = {
         user.email.lower(): user

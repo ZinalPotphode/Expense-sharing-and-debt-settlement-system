@@ -12,15 +12,14 @@ from ui.api_client import ApiResult, SettlementPayload, User
 @dataclass(slots=True)
 class ViewState:
     base_url: str
-    known_groups: dict[int, str] = field(default_factory=lambda: {1: "Group 1"})
-    discovered_users: set[int] = field(default_factory=set)
-    payment_drafts: dict[int, SettlementPayload] = field(default_factory=dict)
-    pending_payment_prefill: set[int] = field(default_factory=set)
-    pending_group_id: int | None = None
-    last_results: dict[tuple[int | None, str], ApiResult[object]] = field(default_factory=dict)
-    rotate_keys: set[tuple[int, str]] = field(default_factory=set)
+    known_groups: dict[str, str] = field(default_factory=dict)
+    payment_drafts: dict[str, SettlementPayload] = field(default_factory=dict)
+    pending_payment_prefill: set[str] = field(default_factory=set)
+    pending_group_id: str | None = None
+    last_results: dict[tuple[str | None, str], ApiResult[object]] = field(default_factory=dict)
+    rotate_keys: set[tuple[str, str]] = field(default_factory=set)
 
-    def key(self, name: str, group_id: int | None = None) -> str:
+    def key(self, name: str, group_id: str | None = None) -> str:
         return f"{self.base_url}:{group_id if group_id is not None else 'global'}:{name}"
 
 
@@ -33,12 +32,12 @@ def session_for(base_url: str) -> ViewState:
     return existing
 
 
-def user_name(users: Mapping[int, User], user_id: int) -> str:
+def user_name(users: Mapping[str, User], user_id: str) -> str:
     user = users.get(user_id)
     return user.name if user is not None else f"User {user_id}"
 
 
-def user_label(users: Mapping[int, User], user_id: int) -> str:
+def user_label(users: Mapping[str, User], user_id: str) -> str:
     return f"{user_name(users, user_id)} (ID {user_id})"
 
 
@@ -47,7 +46,7 @@ def money_text(amount: str, currency: str) -> str:
 
 
 def request_key_controls(
-    state: ViewState, group_id: int, operation: str
+    state: ViewState, group_id: str, operation: str
 ) -> tuple[str | None, bool]:
     key_field = state.key(f"{operation}_key", group_id)
     if key_field not in st.session_state or (group_id, operation) in state.rotate_keys:

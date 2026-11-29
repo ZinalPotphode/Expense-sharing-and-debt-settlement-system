@@ -7,6 +7,7 @@ from dataclasses import asdict, dataclass
 from datetime import datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING, cast
+from uuid import UUID
 
 from app.domain.enums import ExpenseStatus, SplitType
 from app.domain.money import format_units
@@ -20,7 +21,7 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True, slots=True)
 class ExpenseCommand:
-    payer_id: int
+    payer_id: UUID
     amount: Decimal
     split_type: SplitType
     participants: tuple[SplitParticipant, ...]
@@ -30,15 +31,15 @@ class ExpenseCommand:
 
 @dataclass(frozen=True, slots=True)
 class SettlementCommand:
-    from_user_id: int
-    to_user_id: int
+    from_user_id: UUID
+    to_user_id: UUID
     amount: Decimal
     currency: str = "INR"
 
 
 @dataclass(frozen=True, slots=True)
 class UserData:
-    id: int
+    id: UUID
     name: str
     email: str
     created_at: datetime
@@ -46,7 +47,7 @@ class UserData:
 
 @dataclass(frozen=True, slots=True)
 class GroupData:
-    id: int
+    id: UUID
     name: str
     currency: str
     members: tuple[UserData, ...]
@@ -55,15 +56,15 @@ class GroupData:
 
 @dataclass(frozen=True, slots=True)
 class ExpenseSplitData:
-    user_id: int
+    user_id: UUID
     amount: str
 
 
 @dataclass(frozen=True, slots=True)
 class ExpenseData:
-    id: int
-    group_id: int
-    payer_id: int
+    id: UUID
+    group_id: UUID
+    payer_id: UUID
     description: str
     amount: str
     currency: str
@@ -76,10 +77,10 @@ class ExpenseData:
 
 @dataclass(frozen=True, slots=True)
 class SettlementData:
-    id: int
-    group_id: int
-    from_user_id: int
-    to_user_id: int
+    id: UUID
+    group_id: UUID
+    from_user_id: UUID
+    to_user_id: UUID
     amount: str
     currency: str
     created_at: datetime
@@ -87,8 +88,8 @@ class SettlementData:
 
 @dataclass(frozen=True, slots=True)
 class MemberBalanceData:
-    group_id: int
-    user_id: int
+    group_id: UUID
+    user_id: UUID
     currency: str
     net_balance: str
     is_active: bool
@@ -144,13 +145,15 @@ def settlement_data(settlement: Settlement, currency: str) -> SettlementData:
     )
 
 
-def _serialize_datetime(value: object) -> str:
+def _serialize_json_value(value: object) -> str:
     if isinstance(value, datetime):
         return value.isoformat()
+    if isinstance(value, UUID):
+        return str(value)
     raise TypeError("Write responses must contain JSON values or timestamps.")
 
 
 def response_body(value: ExpenseData | SettlementData) -> dict[str, object]:
     return cast(
-        dict[str, object], json.loads(json.dumps(asdict(value), default=_serialize_datetime))
+        dict[str, object], json.loads(json.dumps(asdict(value), default=_serialize_json_value))
     )

@@ -23,7 +23,7 @@ def _balance_label(value: str) -> str:
     return "Settled"
 
 
-def render(api: ApiClient, group: Group, users: Mapping[int, User], state: ViewState) -> None:
+def render(api: ApiClient, group: Group, users: Mapping[str, User], state: ViewState) -> None:
     st.subheader("Net Balances")
     balances = api.get_group_balances(group.id)
     if balances.data is None:
