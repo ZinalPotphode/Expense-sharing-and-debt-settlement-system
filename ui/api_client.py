@@ -1,5 +1,6 @@
 """Typed HTTP access to the backend, without Streamlit or database dependencies."""
 
+import random
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -263,7 +264,11 @@ class ApiClient:
                         or attempt >= self.max_retries
                     ):
                         break
-                time.sleep(self.backoff_seconds * (2**attempt))
+                if self.backoff_seconds > 0:
+                    delay = self.backoff_seconds * (2**attempt) + random.uniform(
+                        0, self.backoff_seconds
+                    )
+                    time.sleep(delay)
                 attempt += 1
         except httpx.TimeoutException:
             return ApiResult(

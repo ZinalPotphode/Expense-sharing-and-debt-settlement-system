@@ -28,17 +28,40 @@ def main() -> None:
 
     st.set_page_config(page_title="Expense Sharing", layout="wide")
     st.title("Expense Sharing")
-    base_url = st.sidebar.text_input(
-        "Backend URL", value=environ.get("API_BASE_URL", DEFAULT_API_BASE_URL), key="backend_url"
-    )
+    base_url = st.session_state.get("backend_url")
+    if not isinstance(base_url, str) or not base_url:
+        base_url = environ.get("API_BASE_URL", DEFAULT_API_BASE_URL)
+
     with ApiClient(base_url) as api:
+        health_result = api.health()
         state = session_for(api.base_url)
+
+        if not health_result.ok:
+            if health_result.status_code == 503:
+                health_text = "API: Database unavailable (HTTP 503)"
+            else:
+                health_text = "API: Offline"
+            with st.sidebar.expander("Settings & Debug", expanded=True):
+                st.caption(health_text)
+                st.text_input(
+                    "Backend URL",
+                    value=environ.get("API_BASE_URL", DEFAULT_API_BASE_URL),
+                    key="backend_url",
+                )
+                st.text_input("Open by Group ID", key=state.key("group_id"))
+                developer_mode = st.checkbox(
+                    "Developer Mode",
+                    value=state.developer_mode,
+                    key=state.key("developer_mode"),
+                )
+                state.developer_mode = developer_mode
+            show_error(health_result, "Backend unavailable")
+            return
+
         users_result = api.list_users()
         if users_result.data is None:
-            st.sidebar.error("Backend unavailable")
-            show_error(users_result, "Could not load users")
+            show_error(users_result, "Backend unavailable")
             return
-        st.sidebar.success("Connected")
         groups_result = api.list_groups()
         if groups_result.data is None:
             with st.sidebar:
@@ -56,17 +79,57 @@ def main() -> None:
             selected_id = sorted(state.known_groups)[0] if state.known_groups else None
             st.session_state[selection_key] = selected_id
         group_names = dict(state.known_groups)
+
+        known_group_objects = groups_result.data if groups_result.data is not None else ()
+        known_group_objects_by_id = {group.id: group for group in known_group_objects}
+        duplicate_pairs: set[tuple[str, str]] = set()
+        for index, known_group in enumerate(known_group_objects):
+            pair = (known_group.name, known_group.currency)
+            if pair in [(other.name, other.currency) for other in known_group_objects[:index]]:
+                duplicate_pairs.add(pair)
+
         selected_group_id = st.sidebar.selectbox(
-            "Known Groups",
+            "Group",
             sorted(group_names),
             index=None,
-            format_func=lambda group_id: f"{group_names[group_id]} ({group_id[:8]})",
+            format_func=lambda group_id: (
+                f"{known_group_objects_by_id[group_id].name} "
+                f"({known_group_objects_by_id[group_id].currency})"
+                + (
+                    f" · {group_id[:8]}"
+                    if (
+                        known_group_objects_by_id[group_id].name,
+                        known_group_objects_by_id[group_id].currency,
+                    )
+                    in duplicate_pairs
+                    else ""
+                )
+            ),
             key=selection_key,
             on_change=_select_known_group,
             args=(selection_key, manual_key),
         )
-        with st.sidebar.expander("Open by Group ID"):
-            manual_group_id = st.text_input("Group ID", key=manual_key)
+        if st.sidebar.button("Refresh Data"):
+            st.rerun()
+
+        with st.sidebar.expander("Settings & Debug", expanded=False):
+            st.caption("API: Online (Database OK)")
+            st.text_input(
+                "Backend URL",
+                value=base_url,
+                key="backend_url",
+            )
+            st.text_input("Open by Group ID", key=manual_key)
+            developer_mode = st.checkbox(
+                "Developer Mode",
+                value=state.developer_mode,
+                key=state.key("developer_mode"),
+            )
+            state.developer_mode = developer_mode
+
+        manual_group_id = st.session_state.get(manual_key)
+        if not isinstance(manual_group_id, str):
+            manual_group_id = ""
         group_id = manual_group_id.strip() or selected_group_id
         group_result = api.get_group(group_id) if group_id else None
         group = group_result.data if group_result is not None else None
@@ -79,20 +142,12 @@ def main() -> None:
             state.known_groups[group.id] = group.name
             users.update((member.id, member) for member in group.members)
             st.header(group.name)
-            st.caption(f"Group {group.id} | {group.currency}")
-            if (
-                group_result is not None
-                and isinstance(group_result.body, dict)
-                and "version" in group_result.body
-            ):
-                st.caption(f"Version: {group_result.body['version']}")
-            st.text(
-                "Active members: "
-                + (
-                    ", ".join(f"{member.name} (ID {member.id})" for member in group.members)
-                    or "None"
-                )
+            st.caption(
+                f"{group.currency} · {len(group.members)} active member"
+                f"{'s' if len(group.members) != 1 else ''}"
             )
+            if state.developer_mode:
+                st.caption(f"Group ID: {group.id}")
         dashboard, expenses, settlements, users_groups = st.tabs(
             ["Group Dashboard", "Expenses", "Settlements", "Users and Groups"]
         )
