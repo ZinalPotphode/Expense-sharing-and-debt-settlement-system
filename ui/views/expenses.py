@@ -83,24 +83,27 @@ def _create_expense(
 
         if split_type in ("EXACT", "PERCENTAGE"):
             participant_values: dict[str, str] = {}
-            for index, user_id in enumerate(participant_ids):
-                column = st.columns(2)[index % 2]
-                label = (
-                    f"Exact amount for "
-                    f"{user_label(users, user_id, developer_mode=state.developer_mode)}"
-                    if split_type == "EXACT"
-                    else f"Percentage for "
-                    f"{user_label(users, user_id, developer_mode=state.developer_mode)}"
-                )
-                value = column.text_input(
-                    label,
-                    placeholder="50.0" if split_type == "EXACT" else "33.33",
-                    key=state.key(
-                        f"expense_{split_type.lower()}:{user_id}",
-                        group.id,
-                    ),
-                )
-                participant_values[user_id] = value
+            for row_start in range(0, len(participant_ids), 2):
+                columns = st.columns(2)
+                for column, user_id in zip(
+                    columns, participant_ids[row_start : row_start + 2], strict=False
+                ):
+                    label = (
+                        f"Exact amount for "
+                        f"{user_label(users, user_id, developer_mode=state.developer_mode)}"
+                        if split_type == "EXACT"
+                        else f"Percentage for "
+                        f"{user_label(users, user_id, developer_mode=state.developer_mode)}"
+                    )
+                    value = column.text_input(
+                        label,
+                        placeholder="50.0" if split_type == "EXACT" else "33.33",
+                        key=state.key(
+                            f"expense_{split_type.lower()}:{user_id}",
+                            group.id,
+                        ),
+                    )
+                    participant_values[user_id] = value
             for user_id in participant_ids:
                 participant: ParticipantPayload = {"user_id": user_id}
                 if split_type == "EXACT":
