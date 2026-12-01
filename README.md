@@ -77,6 +77,13 @@ Terminal 2 (Streamlit UI on port `8501`):
 poetry run streamlit run ui/app.py
 ```
 
+Reset the databse
+
+```powershell
+poetry run python -m app.database --reset
+poetry run python seed.py
+```
+
 - **Streamlit UI:** `http://127.0.0.1:8501`
 - **Swagger UI:** `http://127.0.0.1:8000/docs`
 
